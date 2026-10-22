@@ -1,0 +1,30 @@
+# 第 3 周 · 本地 PostgreSQL（第 4 周起应用真正连接它）
+# 启动：docker compose up -d db
+# 停止并删除数据：docker compose down -v
+# 宿主机端口 5432 直接映射到容器内 5432
+
+services:
+  db:
+    image: postgres:18
+    container_name: kc-postgres
+    environment:
+      POSTGRES_USER: copilot
+      POSTGRES_PASSWORD: copilot
+      POSTGRES_DB: knowledge-copilot
+      # postgres:18 镜像默认 PGDATA 改为 /var/lib/postgresql/18/docker；
+      # 显式固定到 data，使数据真正落在下方挂载的 kc_pgdata 具名卷中
+      PGDATA: /var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    volumes:
+      # 必须直接挂到 PGDATA(/var/lib/postgresql/data)；挂父目录会让 Docker 给 data
+      # 自动建匿名卷，数据实际不落具名卷（2026-10 PG16→18 升级时修正）
+      - kc_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U copilot -d knowledge-copilot"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  kc_pgdata:

@@ -1,0 +1,197 @@
+"""第 5 周真实 LLM 实验脚本（需要真实 DeepSeek key，打真实网络）。
+
+用法（务必带 UV_CACHE_DIR，见 WEEK4-NOTES 的缓存权限坑）：
+
+    export UV_CACHE_DIR="$PWD/.uv-cache"
+    # 先在 .env 填好 APP_LLM_API_KEY，然后：
+    uv run python scripts/llm_experiments.py all          # 跑全部实验
+    uv run python scripts/llm_experiments.py first        # 第一条请求 + 打印完整返回/usage + 算钱
+    uv run python scripts/llm_experiments.py errors       # 错key 401 / 短超时 / 超长输入超窗
+    uv run python scripts/llm_experiments.py temperature  # temperature=0 vs 1 各 5 次稳定性
+    uv run python scripts/llm_experiments.py tokens       # tiktoken 估算 vs 真实 usage 对照
+
+说明：
+- 脚本独立直连 AsyncOpenAI，不复用 Web 服务，方便单独观察原始返回与异常。
+- 价格单位：人民币元 / 1K token。DeepSeek 定价以官方价目表为准，
+  这里给出占位常量，跑前按 https://api-docs.deepseek.com/ 最新价更新。
+- 所有结果只打印，不写库。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+
+from openai import AsyncOpenAI
+
+from app.core.config import settings
+from app.services.llm import estimate_tokens
+
+# DeepSeek 价目（元 / 1K token）——按官方最新价目表修改这两个常量。
+# deepseek-chat 历史价（缓存未命中输入 / 输出），仅用于课堂成本估算演示。
+PRICE_INPUT_PER_1K = 0.002  # 占位：输入每 1K token 的人民币价格（请核对官方价）
+PRICE_OUTPUT_PER_1K = 0.008  # 占位：输出每 1K token 的人民币价格（输出更贵）
+
+
+def _client(timeout: float = 30.0, api_key: str | None = None) -> AsyncOpenAI:
+    return AsyncOpenAI(
+        api_key=api_key or settings.llm_api_key or "missing-api-key",
+        base_url=settings.llm_base_url,
+        timeout=timeout,
+    )
+
+
+def _cost(prompt_tokens: int, completion_tokens: int) -> float:
+    return (
+        prompt_tokens / 1000 * PRICE_INPUT_PER_1K
+        + completion_tokens / 1000 * PRICE_OUTPUT_PER_1K
+    )
+
+
+async def exp_first_call() -> None:
+    """第一条请求：打印完整返回、finish_reason、usage，并对照价目表算钱。"""
+
+    print("\n=== 实验 1：第一条请求 / 读 finish_reason & usage / 算成本 ===")
+    client = _client()
+    resp = await client.chat.completions.create(
+        model=settings.llm_model,
+        messages=[
+            {"role": "system", "content": "你是一个简洁的技术助手，用中文回答。"},
+            {"role": "user", "content": "用一句话解释什么是 RAG。"},
+        ],
+        temperature=0.3,
+    )
+    print("完整返回对象：", resp.model_dump_json(indent=2, exclude_none=True))
+    choice = resp.choices[0]
+    usage = resp.usage
+    print("finish_reason =", choice.finish_reason)
+    print("回答 =", choice.message.content)
+    print(
+        f"usage: prompt={usage.prompt_tokens}, completion={usage.completion_tokens}, "
+        f"total={usage.total_tokens}"
+    )
+    cost = _cost(usage.prompt_tokens, usage.completion_tokens)
+    print(f"本次估算成本 ≈ ¥{cost:.6f}（输入 {PRICE_INPUT_PER_1K}、输出 "
+          f"{PRICE_OUTPUT_PER_1K} 元/1K token）")
+
+
+async def exp_errors() -> None:
+    """错误实验：错 key(401)、短 timeout(超时)、超长输入(超窗 400)。
+
+    重点观察：401/400 立即返回且不应重试；超时可重试。
+    """
+
+    print("\n=== 实验 2：错误分类（错key / 短超时 / 超长输入）===")
+
+    # 2a. 错 key：应抛 AuthenticationError（HTTP 401）
+    print("\n-- 2a. 错误 key --")
+    bad = _client(api_key="sk-invalid-xxxxxxxxxxxxxxxx")
+    try:
+        await bad.chat.completions.create(
+            model=settings.llm_model,
+            messages=[{"role": "user", "content": "hi"}],
+        )
+        print("意外：错 key 竟然成功了")
+    except Exception as exc:  # noqa: BLE001 实验脚本就是要看原始异常类型
+        print(f"异常类型: {type(exc).__name__}")
+        print(f"status_code: {getattr(exc, 'status_code', None)}")
+        print("=> 服务层应映射为 llm_unauthorized(401)，且不重试")
+
+    # 2b. 极短超时：应抛 APITimeoutError
+    print("\n-- 2b. timeout=0.001s --")
+    fast = _client(timeout=0.001)
+    try:
+        await fast.chat.completions.create(
+            model=settings.llm_model,
+            messages=[{"role": "user", "content": "写一篇 500 字作文"}],
+        )
+        print("意外：超短超时竟然成功了")
+    except Exception as exc:  # noqa: BLE001
+        print(f"异常类型: {type(exc).__name__}")
+        print("=> 服务层应映射为 llm_unavailable(504)，属于可重试错误")
+
+    # 2c. 超长输入触发超窗：构造约 30 万字符，应被 400 拒绝（BadRequestError）
+    print("\n-- 2c. 超长输入超窗 --")
+    huge = "测" * 300_000
+    client = _client()
+    try:
+        await client.chat.completions.create(
+            model=settings.llm_model,
+            messages=[{"role": "user", "content": huge}],
+        )
+        print("意外：超长输入竟然成功了（可能该模型窗口很大，可调大字符数）")
+    except Exception as exc:  # noqa: BLE001
+        print(f"异常类型: {type(exc).__name__}")
+        print(f"status_code: {getattr(exc, 'status_code', None)}")
+        print("=> 服务层应映射为 llm_bad_request(400)，400 不重试")
+
+
+async def exp_temperature() -> None:
+    """temperature=0 vs 1，同一 prompt 各跑 5 次，看稳定性差异。"""
+
+    print("\n=== 实验 3：temperature 稳定性（各 5 次）===")
+    prompt = "用 10 个字以内形容大海。"
+    client = _client()
+    for temp in (0, 1):
+        print(f"\n-- temperature={temp} --")
+        answers: list[str] = []
+        for i in range(5):
+            resp = await client.chat.completions.create(
+                model=settings.llm_model,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=temp,
+            )
+            ans = resp.choices[0].message.content or ""
+            answers.append(ans)
+            print(f"  {i + 1}. {ans}")
+        uniq = len(set(answers))
+        print(f"  去重后不同回答数: {uniq}/5")
+    print("结论：temperature=0 也不保证 5 次逐字相同；temperature=1 发散明显更多。")
+
+
+async def exp_tokens() -> None:
+    """tiktoken(cl100k_base) 估算 vs API 真实 usage 对照（中英文各一段）。"""
+
+    print("\n=== 实验 4：本地估算 token vs 真实 usage ===")
+    client = _client()
+    samples = {
+        "英文": "Retrieval-Augmented Generation combines retrieval with generation.",
+        "中文": "检索增强生成把外部知识检索和大模型生成结合在一起。",
+    }
+    for label, text in samples.items():
+        est = estimate_tokens(text)
+        resp = await client.chat.completions.create(
+            model=settings.llm_model,
+            messages=[{"role": "user", "content": text}],
+            temperature=0,
+            max_tokens=16,
+        )
+        real_prompt = resp.usage.prompt_tokens
+        print(f"[{label}] 字数={len(text)}  tiktoken估算={est}  真实prompt_tokens={real_prompt}")
+    print("结论：cl100k_base 与 DeepSeek 分词器有偏差，仅用于本地预估；计费永远以 usage 为准。")
+
+
+async def main() -> None:
+    if not settings.llm_api_key:
+        print("警告：未在 .env 设置 APP_LLM_API_KEY，真实调用实验会失败（401）。")
+        print("除 errors 里的『错 key』实验外，请先填 key 再跑。\n")
+
+    which = sys.argv[1] if len(sys.argv) > 1 else "all"
+    table = {
+        "first": exp_first_call,
+        "errors": exp_errors,
+        "temperature": exp_temperature,
+        "tokens": exp_tokens,
+    }
+    if which == "all":
+        for fn in table.values():
+            await fn()
+    elif which in table:
+        await table[which]()
+    else:
+        print(__doc__)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

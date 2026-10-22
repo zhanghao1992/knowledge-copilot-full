@@ -1,0 +1,121 @@
+# 前后端契约映射表（同步升级的唯一事实对照）
+
+> 后端：`knowledge-copilot/app/`（FastAPI，统一前缀 `/api/v1`）
+> 前端：`knowledge-copilot-web/src/`
+> 当两边看起来不一致时，**以后端代码 + 后端 `/docs` Swagger 为准**，改前端对齐。
+> 后端做破坏性改动时，必须同时更新本表。
+
+## 1. 横切约定
+
+| 主题 | 后端实现 | 前端实现 |
+|---|---|---|
+| API 前缀 | `main.py: API_PREFIX = "/api/v1"` | `client.ts: BASE_URL`（env `VITE_API_BASE_URL`，默认 `/api/v1`，dev 走 Vite 代理） |
+| 业务错误体 | `core/errors.py: AppError` → `main.py` 处理器 → `{"error":{"code","message"}}` | `client.ts: buildError` 解析为 `ApiError(status, code, message)` |
+| 参数校验错误 | FastAPI/Pydantic 自动 422 `{"detail":[{"loc","msg","type"}]}` | 拍平为 `ApiError.fieldErrors = {字段: msg}` 显示在表单对应字段下 |
+| 网络失败 | — | fetch reject → `ApiError(0, "network_error", "无法连接服务器…")` |
+| 认证方案 | `deps.py: HTTPBearer(auto_error=False)` | `client.ts` 自动加 `Authorization: Bearer <token>` |
+| token 生命周期 | JWT，默认 30 分钟（`APP_ACCESS_TOKEN_EXPIRE_MINUTES`） | 存 localStorage；刷新页面用 `/auth/me` 验证；过期收到 401 自动登出 |
+| 权限 | `require_role("admin")` → 403 `forbidden` | `RequireAuth` / `RequireAdmin` 守卫 + 导航项按 role 隐藏（仅 UX） |
+| 分页信封 | `schemas.py: Page[T] {items,total,skip,limit}` | `types.ts: Page<T>`；`Pagination.tsx` |
+| CORS | `config.py: cors_origins` 默认 `http://localhost:5173` | dev 同源代理，不依赖 CORS；生产在后端精确配置前端域名 |
+| request id | `deps.py: get_request_id`（读 `X-Request-Id` 头，缺省 uuid） | 接口演练页可直观看到；后续周次在错误日志里透传 |
+
+## 2. 接口逐个对照
+
+### health（W1）
+`app/api/routes/health.py` ↔ `src/api/health.ts`
+
+| 方法 | 路径 | 请求 | 响应 | 备注 |
+|---|---|---|---|---|
+| GET | `/health` | — | `{status, environment, request_id}` | W12 扩展为 DB/Redis/LLM 依赖探针，届时在 TS 类型加字段 |
+
+### echo / hello（W1）
+`app/api/routes/echo.py` ↔ `src/api/echo.ts`
+
+| 方法 | 路径 | 请求体 | 响应 | 失败 |
+|---|---|---|---|---|
+| POST | `/echo` | `{message: string(1..1000), times: int(1..10)}` | `{reply, request_id}` | 422 |
+| GET | `/hello` | — | `{say, request_id}` | — |
+
+### auth（W4）
+`app/api/routes/auth.py` ↔ `src/api/auth.ts` ↔ `src/auth/AuthContext.tsx`
+
+| 方法 | 路径 | 请求体 | 成功响应 | 失败 |
+|---|---|---|---|---|
+| POST | `/auth/register` | `{email: EmailStr, password: 8..128, name: 1..100}` | 201 `UserOut`（**不签发 token**） | 409 `email_registered`；422 |
+| POST | `/auth/login` | `{email, password}` | 200 `{access_token, token_type:"bearer", expires_in}` | 401 `invalid_credentials`（邮箱不存在与密码错**同文案**）；422 |
+| GET | `/auth/me` | Bearer | `UserOut` | 401 `not_authenticated` / `user_not_found` |
+
+`UserOut = {id:number, email:string, name:string, role:string}`，role 取值 `user` | `admin`（默认 `user`）。
+
+前端特殊处理：登录接口 401 使用 `skipAuthRedirect`，只在表单提示、不触发全局登出。
+
+### documents（W4）
+`app/api/routes/documents.py` ↔ `src/api/documents.ts` ↔ `src/pages/documents/`
+
+| 方法 | 路径 | 请求 | 响应 | 失败 |
+|---|---|---|---|---|
+| GET | `/documents?skip=&limit=` | Bearer | 200 `Page[DocumentOut]`，limit 默认 20、上限 100 | 401 |
+| POST | `/documents` | `{title:1..200, content?:""≤50000}` | 201 `DocumentOut` | 401 / 422 |
+| GET | `/documents/{id}` | Bearer | 200 `DocumentOut` | **404 `document_not_found`（不存在与越权同响应）** |
+| PATCH | `/documents/{id}` | `{title?:string, content?:string}`，缺省/null 不改 | 200 `DocumentOut` | 401 / 404 / 422 |
+| DELETE | `/documents/{id}` | Bearer | 204 空体 | 401 / 404 |
+
+`DocumentOut = {id, title, content, owner_id}`。
+铁律：请求体不出现 `owner_id`；owner 以后端 JWT 解出的 `current_user.id` 为准。
+
+### admin（W4）
+`app/api/routes/admin.py` ↔ `src/api/admin.ts` ↔ `src/pages/admin/AdminUsersPage.tsx`
+
+| 方法 | 路径 | 响应 | 失败 |
+|---|---|---|---|
+| GET | `/admin/users` | 200 `Array<{id,email,name,role,document_count}>` | 401 / 403 `forbidden` |
+
+### chat（W5）
+`app/api/routes/chat.py` ↔ `src/api/chat.ts` ↔ `src/features/llm-chat/`
+
+全部 Bearer 鉴权。本周消费**非流式**接口；`/chat/stream` 与 `/conversations/{id}/stream`
+（SSE）按课程在 W10 用手写 `sse.ts` 接入。
+
+| 方法 | 路径 | 请求体 | 成功响应 | 失败 |
+|---|---|---|---|---|
+| POST | `/chat` | `{message:1..8000, temperature?:0..2\|null}` | 200 `ChatOut` | 401 / 422 / LLM 错误（见下） |
+| POST | `/chat/tags` | `{content:1..20000}` | 200 `DocumentTags` | 422 `llm_invalid_output`（重试后仍不合 schema）/ LLM 错误 |
+| POST | `/conversations` | `{title?:""≤200}` 可空 | 201 `ConversationOut` | 401 / 422 |
+| GET | `/conversations?skip=&limit=` | Bearer | 200 `Page[ConversationOut]`，默认按 id 倒序 | 401 |
+| GET | `/conversations/{id}/messages` | Bearer | 200 `MessageOut[]` | **404 `conversation_not_found`（不存在与越权同响应）** |
+| POST | `/conversations/{id}/messages` | `{message:1..8000, temperature?}` | 200 `ConversationReplyOut` | 401 / 404 / 422 / LLM 错误 |
+
+- `ChatOut = {answer, model, finish_reason, prompt_tokens, completion_tokens, estimated_prompt_tokens}`。
+  `finish_reason`：`stop` 正常 / `length` 被 max_tokens 截断（UI 给 warning badge）。
+  真实 tokens 来自 API usage（计费依据），estimated 是 tiktoken 本地估算，仅对照用。
+- `ConversationOut = {id, title, user_id}`；
+  `MessageOut = {id, conversation_id, role:"user"|"assistant", content, prompt_tokens, completion_tokens}`
+  （user 消息的两个 token 字段为 `null`）。
+- `ConversationReplyOut = {user_message, assistant_message, model, finish_reason}`，前端一次追加两条气泡。
+- `DocumentTags = {summary:≤30字, tags:string[≤5], category:"技术"|"产品"|"商务"|"其他"}`：
+  后端用同一份 Pydantic 模型同时约束 LLM 出参与 HTTP 响应，前端拿到即类型安全。
+- LLM 错误仍走统一信封（不是裸 500）：401 key 错、429 限流、超时/5xx（后端内部重试后仍失败）、
+  `llm_invalid_output` 结构化失败；前端用 `ApiError.message` 原样展示即可。
+  流式开始后出错则只能进 SSE `event: error`（W10 处理）。
+
+## 3. 数据模型对照（ORM ↔ TS）
+
+`app/models.py`：
+
+| 表 | 列 | 前端何时需要 |
+|---|---|---|
+| `users` | id, email(uniq), name, hashed_password（永不暴露）, role, created_at | 注册/资料只接触 UserOut，**没有也不会有密码字段的 TS 类型** |
+| `documents` | id, title, content, owner_id(FK users, ON DELETE CASCADE), created_at | 当前 DocumentOut 未返回 created_at；后端若补到 schema，前端同步加可选字段 |
+| `conversations` | id, title, user_id(FK users, ON DELETE CASCADE), created_at | `ConversationOut` 暴露 id/title/user_id；属主隔离同 documents |
+| `messages` | id, conversation_id(FK, ON DELETE CASCADE), role, content, prompt_tokens, completion_tokens, created_at | user 消息 tokens 为 null；assistant 落真实 usage，为 W11 成本看板攒数据 |
+
+## 4. 周次演进时的改法（预告）
+
+- **W5 LLM**（已完成）：`src/api/chat.ts` + `src/features/llm-chat/` 三个页面；
+  非流式先行，错误走统一错误体；SSE 留到 W10。
+- **W6 上传**：后端若用 multipart，client 需新增 `postForm`（FormData 不设 Content-Type）；
+  异步任务状态建议复用 `badge` 语义：`processing`(warning) / `ready`(success) / `failed`(danger)。
+- **W10 SSE**：新增 `src/api/sse.ts`，手写 `fetch + ReadableStream`，
+  事件契约 `meta/token/sources/tool/interrupt/error/done` 与课程文档逐字对齐。
+  详见 `src/features/README.md`。

@@ -1,0 +1,56 @@
+"""应用配置：全部从环境变量 / .env 读取（对应 NestJS 的 ConfigModule）。"""
+
+from pydantic import model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_prefix="APP_",
+        extra="ignore",
+    )
+
+    # 运行环境
+    environment: str = "dev"
+
+    # CORS 允许的前端来源（生产环境通过 .env 精确指定真实域名，不要用 ["*"] 配凭证）
+    # 用环境变量覆盖时写 JSON：APP_CORS_ORIGINS='["https://a.com","https://b.com"]'
+    cors_origins: list[str] = ["http://localhost:5173"]
+
+    # 数据库（第 4 周 SQLAlchemy 接入；本地 Postgres 走 compose，测试用 SQLite 内存库）
+    database_url: str = "postgresql+asyncpg://copilot:copilot@localhost:5432/knowledge-copilot"
+
+    # JWT 签名密钥（信任根）：只从环境变量/.env 读，绝不写死、绝不进 git
+    secret_key: str = "dev-only-change-me"
+    access_token_expire_minutes: int = 30
+
+    # LLM（第 5 周接入；OpenAI 兼容端点，可换 DeepSeek/火山/智谱/本地 vLLM）
+    llm_api_key: str = ""
+    llm_base_url: str = "https://api.deepseek.com/v1"
+    llm_model: str = "deepseek-chat"
+
+    # Embedding（第 6 周）：本地 bge 小模型。换模型名 = 换语义坐标系，必须全量 reindex
+    embedding_model: str = "BAAI/bge-small-zh-v1.5"
+    # Chroma 持久化目录（相对项目根，运行 uvicorn 的目录）
+    vector_db_path: str = "./chroma_db"
+
+    @model_validator(mode="after")
+    def _fail_fast_in_production(self) -> "Settings":
+        """生产环境必须显式配置安全项；忘配时宁可启动失败，也不静默用开发默认值。
+
+        弱默认密钥签出的 JWT 能被任何人伪造，是典型的「该 fail-fast 却静默降级」。
+        """
+
+        if self.environment == "prod":
+            problems = []
+            if self.secret_key == "dev-only-change-me":
+                problems.append("APP_SECRET_KEY 仍是开发默认值")
+            if any("localhost" in origin for origin in self.cors_origins):
+                problems.append("APP_CORS_ORIGINS 仍包含 localhost")
+            if problems:
+                raise ValueError(f"生产环境配置不安全，拒绝启动：{'；'.join(problems)}")
+        return self
+
+
+settings = Settings()

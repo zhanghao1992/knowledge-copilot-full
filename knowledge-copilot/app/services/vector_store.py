@@ -1,0 +1,200 @@
+"""向量库服务（第 6 周）：Chroma 持久化 + 属主隔离 + 幂等重灌。
+
+每个 chunk 存四样：id / embedding / document(原文) / metadata{doc_id, owner_id, chunk_idx}。
+安全线：检索必须带 owner_id（和关系库 WHERE owner_id 同一根 IDOR 防线），
+因此 owner_id 不作为可选参数，而是 search 的必填入参。
+"""
+
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+
+@dataclass(frozen=True)
+class ChunkHit:
+    """一次检索命中的片段（在线问答用）。"""
+
+    doc_id: int
+    chunk_idx: int
+    text: str
+    distance: float  # Chroma 返回的是 cosine distance：越小越相似（0=同向）
+
+
+class VectorStore(Protocol):
+    def upsert_document(
+        self,
+        *,
+        doc_id: int,
+        owner_id: int,
+        chunks: list[str],
+        embeddings: list[list[float]],
+    ) -> int: ...
+
+    def delete_document(self, doc_id: int) -> None: ...
+
+    def search(
+        self,
+        *,
+        query_embedding: list[float],
+        owner_id: int,
+        top_k: int = 4,
+    ) -> list[ChunkHit]: ...
+
+
+class ChromaVectorStore:
+    """Chroma PersistentClient：嵌入式，像 SQLite 之于 Postgres，不用单独起服务。"""
+
+    COLLECTION = "doc_chunks"
+
+    def __init__(self, path: str) -> None:
+        self._path = path
+        self._collection = None  # 惰性初始化：测试 import 不碰磁盘
+
+    def _coll(self):
+        if self._collection is None:
+            import chromadb
+
+            client = chromadb.PersistentClient(path=self._path)
+            self._collection = client.get_or_create_collection(
+                self.COLLECTION,
+                metadata={"hnsw:space": "cosine"},
+            )
+        return self._collection
+
+    @staticmethod
+    def _chunk_id(doc_id: int, idx: int) -> str:
+        return f"{doc_id}-{idx}"
+
+    def upsert_document(
+        self,
+        *,
+        doc_id: int,
+        owner_id: int,
+        chunks: list[str],
+        embeddings: list[list[float]],
+    ) -> int:
+        if len(chunks) != len(embeddings):
+            raise ValueError("chunks 和 embeddings 数量必须一致")
+        coll = self._coll()
+        # 幂等重灌：先按 metadata 删光该文档旧块（重新索引/更新内容后不残留）
+        coll.delete(where={"doc_id": doc_id})
+        if not chunks:
+            return 0
+        coll.add(
+            ids=[self._chunk_id(doc_id, i) for i in range(len(chunks))],
+            documents=chunks,
+            embeddings=embeddings,
+            metadatas=[
+                {"doc_id": doc_id, "owner_id": owner_id, "chunk_idx": i}
+                for i in range(len(chunks))
+            ],
+        )
+        return len(chunks)
+
+    def delete_document(self, doc_id: int) -> None:
+        self._coll().delete(where={"doc_id": doc_id})
+
+    def search(
+        self,
+        *,
+        query_embedding: list[float],
+        owner_id: int,
+        top_k: int = 4,
+    ) -> list[ChunkHit]:
+        result = self._coll().query(
+            query_embeddings=[query_embedding],
+            n_results=top_k,
+            where={"owner_id": owner_id},  # 属主隔离：绝不全库搜
+        )
+        ids_docs: list[list[str]] = result.get("documents", [[]])
+        metas: list[list[dict[str, Any]]] = result.get("metadatas", [[]])
+        dists: list[list[float]] = result.get("distances", [[]])
+        docs = ids_docs[0] if ids_docs else []
+        metas_row = metas[0] if metas else []
+        dists_row = dists[0] if dists else []
+        hits: list[ChunkHit] = []
+        for text, meta, dist in zip(docs, metas_row, dists_row, strict=True):
+            hits.append(
+                ChunkHit(
+                    doc_id=int(meta["doc_id"]),
+                    chunk_idx=int(meta["chunk_idx"]),
+                    text=text,
+                    distance=float(dist),
+                )
+            )
+        # 保险：即便底层不保证顺序，也按 distance 升序（最相似在前）
+        hits.sort(key=lambda h: h.distance)
+        return hits
+
+
+class InMemoryVectorStore:
+    """测试替身：纯内存，不碰磁盘/不加载 Chroma。
+
+    用点积当余弦近似（测试向量都已归一化，点积==余弦相似度）；
+    Chroma 返回 distance（越小越像），这里也返回 1-similarity 保持同一语义。
+    """
+
+    def __init__(self) -> None:
+        # doc_id -> {owner_id, chunks: list[(chunk_idx, text, embedding)]}
+        self._docs: dict[int, dict[str, Any]] = {}
+
+    def upsert_document(
+        self,
+        *,
+        doc_id: int,
+        owner_id: int,
+        chunks: list[str],
+        embeddings: list[list[float]],
+    ) -> int:
+        if len(chunks) != len(embeddings):
+            raise ValueError("chunks 和 embeddings 数量必须一致")
+        self._docs[doc_id] = {
+            "owner_id": owner_id,
+            "chunks": list(enumerate(zip(chunks, embeddings, strict=True))),
+        }
+        return len(chunks)
+
+    def delete_document(self, doc_id: int) -> None:
+        self._docs.pop(doc_id, None)
+
+    def search(
+        self,
+        *,
+        query_embedding: list[float],
+        owner_id: int,
+        top_k: int = 4,
+    ) -> list[ChunkHit]:
+        scored: list[ChunkHit] = []
+        for doc_id, data in self._docs.items():
+            if data["owner_id"] != owner_id:
+                continue
+            for idx, (text, emb) in data["chunks"]:
+                sim = sum(a * b for a, b in zip(query_embedding, emb, strict=True))
+                scored.append(
+                    ChunkHit(
+                        doc_id=doc_id,
+                        chunk_idx=idx,
+                        text=text,
+                        distance=1.0 - sim,
+                    )
+                )
+        scored.sort(key=lambda h: h.distance)
+        return scored[:top_k]
+
+
+_store: VectorStore | None = None
+
+
+def get_vector_store() -> VectorStore:
+    """进程级单例（Chroma 客户端持有连接/索引缓存，不每次请求新建）。"""
+    global _store
+    if _store is None:
+        from app.core.config import settings
+
+        _store = ChromaVectorStore(settings.vector_db_path)
+    return _store
+
+
+def override_vector_store(store: VectorStore | None) -> None:
+    """测试注入替身（传 None 恢复默认）。"""
+    global _store
+    _store = store

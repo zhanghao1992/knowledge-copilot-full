@@ -1,0 +1,38 @@
+# ---- 系统 / IDE ----
+.DS_Store
+.idea/
+.vscode/
+*.iml
+.dsh-vision-router/
+
+# ---- Python（后端）----
+.venv/
+__pycache__/
+*.py[cod]
+.python-version
+.pytest_cache/
+.ruff_cache/
+
+# ---- 环境变量（真实密钥绝不提交；各子项目的 .env.example 照常提交）----
+.env
+.env.local
+.env.*.local
+
+# ---- 本地数据 / 模型 / 缓存 ----
+*.db
+*.sqlite
+*.sqlite3
+chroma_db/
+.hf-cache/
+.uv-cache/
+.run-logs/
+
+# ---- Node（前端）----
+node_modules/
+dist/
+dist-ssr/
+*.local
+*.tsbuildinfo
+npm-debug.log*
+pnpm-debug.log*
+.npm-cache/
