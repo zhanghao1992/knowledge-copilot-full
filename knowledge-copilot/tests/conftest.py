@@ -20,6 +20,10 @@ from app.services.embedding import (
     FakeEmbeddingClient,
     override_embedding_client,
 )
+from app.services.keyword_index import (
+    InMemoryKeywordIndex,
+    override_keyword_index,
+)
 from app.services.llm import get_llm_client
 from app.services.vector_store import InMemoryVectorStore, override_vector_store
 from tests.fakes import FakeLLMClient
@@ -62,10 +66,19 @@ def client(tmp_path) -> Iterator[TestClient]:
 
     # 第 6 周：embedding 用确定性假向量、向量库用内存替身——
     # 测试绝不加载 torch/本地模型，也不碰 Chroma 磁盘目录。
+    # 第 7 周：假 hash 向量的余弦距离分布比真实 bge 宽（相关问题也可能 0.5+），
+    # 相关性门槛按真实模型校准（0.40），测试里放宽，门槛本身的行为另有单测覆盖。
+    from app.core import config as config_module
+
+    config_module.settings.vector_max_distance = 0.95
+    config_module.settings.keyword_min_score = 0.0
     fake_embedder = FakeEmbeddingClient()
     fake_store = InMemoryVectorStore()
+    # 第 7 周：BM25 关键词索引也用内存替身（不写 ./data/bm25_corpus.json）
+    fake_keyword = InMemoryKeywordIndex()
     override_embedding_client(fake_embedder)
     override_vector_store(fake_store)
+    override_keyword_index(fake_keyword)
     try:
         with TestClient(app) as c:
             # 暴露库路径，供需要直接改库的测试（如提升 admin）独立连接使用
@@ -73,11 +86,13 @@ def client(tmp_path) -> Iterator[TestClient]:
             # 暴露 RAG 替身，供断言 embedding 调用 / 直接检查向量库
             c.embedder = fake_embedder
             c.vector_store = fake_store
+            c.keyword_index = fake_keyword
             yield c
     finally:
         app.dependency_overrides.clear()
         override_embedding_client(None)
         override_vector_store(None)
+        override_keyword_index(None)
         import asyncio
 
         asyncio.run(engine.dispose())
@@ -96,3 +111,9 @@ def fake_llm(client) -> tuple[TestClient, FakeLLMClient]:
         yield client, fake
     finally:
         app.dependency_overrides.pop(get_llm_client, None)
+
+
+@pytest.fixture
+def rag_llm(fake_llm) -> tuple[TestClient, FakeLLMClient]:
+    """RAG 测试用：client + 可检视 calls 的 FakeLLM（fake_llm 的语义别名）。"""
+    return fake_llm

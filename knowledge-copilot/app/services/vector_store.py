@@ -1,6 +1,10 @@
-"""向量库服务（第 6 周）：Chroma 持久化 + 属主隔离 + 幂等重灌。
+"""向量库服务（第 6 周建，第 7 周扩结构化元数据）：Chroma 持久化 + 属主隔离 + 幂等重灌。
 
-每个 chunk 存四样：id / embedding / document(原文) / metadata{doc_id, owner_id, chunk_idx}。
+每个 chunk 存四样：id / embedding / document(原文) / metadata。
+metadata 基础字段 {doc_id, owner_id, chunk_idx}，第 7 周起可选携带溯源信息
+{section, section_path, char_start}。父块（整节原文）可能很长且 Chroma metadata
+只收标量，所以父块不存这里，由 BM25 语料侧统一持有。
+
 安全线：检索必须带 owner_id（和关系库 WHERE owner_id 同一根 IDOR 防线），
 因此 owner_id 不作为可选参数，而是 search 的必填入参。
 """
@@ -17,6 +21,10 @@ class ChunkHit:
     chunk_idx: int
     text: str
     distance: float  # Chroma 返回的是 cosine distance：越小越相似（0=同向）
+    # 第 7 周溯源元数据（旧数据没有时为 None）
+    section: str | None = None
+    section_path: list[str] | None = None
+    char_start: int | None = None
 
 
 class VectorStore(Protocol):
@@ -27,6 +35,7 @@ class VectorStore(Protocol):
         owner_id: int,
         chunks: list[str],
         embeddings: list[list[float]],
+        metadatas: list[dict] | None = None,
     ) -> int: ...
 
     def delete_document(self, doc_id: int) -> None: ...
@@ -38,6 +47,36 @@ class VectorStore(Protocol):
         owner_id: int,
         top_k: int = 4,
     ) -> list[ChunkHit]: ...
+
+
+# Chroma metadata 允许携带的溯源键（必须都是标量：str/int/float/bool）
+_META_KEYS = ("section", "char_start")
+# section_path 是 list[str]，Chroma metadata 不接受 list：序列化成分隔字符串
+_PATH_SEP = " > "
+
+
+def _build_metadata(
+    doc_id: int, owner_id: int, idx: int, extra: dict | None
+) -> dict[str, Any]:
+    meta: dict[str, Any] = {"doc_id": doc_id, "owner_id": owner_id, "chunk_idx": idx}
+    if extra:
+        for key in _META_KEYS:
+            if extra.get(key) is not None:
+                meta[key] = extra[key]
+        path = extra.get("section_path")
+        if path:
+            meta["section_path"] = _PATH_SEP.join(path)
+    return meta
+
+
+def _parse_metadata(meta: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "section": meta.get("section"),
+        "char_start": meta.get("char_start"),
+    }
+    path = meta.get("section_path")
+    out["section_path"] = path.split(_PATH_SEP) if isinstance(path, str) else None
+    return out
 
 
 class ChromaVectorStore:
@@ -71,9 +110,12 @@ class ChromaVectorStore:
         owner_id: int,
         chunks: list[str],
         embeddings: list[list[float]],
+        metadatas: list[dict] | None = None,
     ) -> int:
         if len(chunks) != len(embeddings):
             raise ValueError("chunks 和 embeddings 数量必须一致")
+        if metadatas is not None and len(metadatas) != len(chunks):
+            raise ValueError("metadatas 和 chunks 数量必须一致")
         coll = self._coll()
         # 幂等重灌：先按 metadata 删光该文档旧块（重新索引/更新内容后不残留）
         coll.delete(where={"doc_id": doc_id})
@@ -84,7 +126,7 @@ class ChromaVectorStore:
             documents=chunks,
             embeddings=embeddings,
             metadatas=[
-                {"doc_id": doc_id, "owner_id": owner_id, "chunk_idx": i}
+                _build_metadata(doc_id, owner_id, i, metadatas[i] if metadatas else None)
                 for i in range(len(chunks))
             ],
         )
@@ -113,12 +155,16 @@ class ChromaVectorStore:
         dists_row = dists[0] if dists else []
         hits: list[ChunkHit] = []
         for text, meta, dist in zip(docs, metas_row, dists_row, strict=True):
+            extra = _parse_metadata(meta)
             hits.append(
                 ChunkHit(
                     doc_id=int(meta["doc_id"]),
                     chunk_idx=int(meta["chunk_idx"]),
                     text=text,
                     distance=float(dist),
+                    section=extra["section"],
+                    section_path=extra["section_path"],
+                    char_start=extra["char_start"],
                 )
             )
         # 保险：即便底层不保证顺序，也按 distance 升序（最相似在前）
@@ -134,7 +180,7 @@ class InMemoryVectorStore:
     """
 
     def __init__(self) -> None:
-        # doc_id -> {owner_id, chunks: list[(chunk_idx, text, embedding)]}
+        # doc_id -> {owner_id, chunks: list[(chunk_idx, text, embedding, extra_meta)]}
         self._docs: dict[int, dict[str, Any]] = {}
 
     def upsert_document(
@@ -144,12 +190,25 @@ class InMemoryVectorStore:
         owner_id: int,
         chunks: list[str],
         embeddings: list[list[float]],
+        metadatas: list[dict] | None = None,
     ) -> int:
         if len(chunks) != len(embeddings):
             raise ValueError("chunks 和 embeddings 数量必须一致")
+        if metadatas is not None and len(metadatas) != len(chunks):
+            raise ValueError("metadatas 和 chunks 数量必须一致")
         self._docs[doc_id] = {
             "owner_id": owner_id,
-            "chunks": list(enumerate(zip(chunks, embeddings, strict=True))),
+            "chunks": [
+                (
+                    idx,
+                    text,
+                    emb,
+                    metadatas[idx] if metadatas else {},
+                )
+                for idx, (text, emb) in enumerate(
+                    zip(chunks, embeddings, strict=True)
+                )
+            ],
         }
         return len(chunks)
 
@@ -167,7 +226,7 @@ class InMemoryVectorStore:
         for doc_id, data in self._docs.items():
             if data["owner_id"] != owner_id:
                 continue
-            for idx, (text, emb) in data["chunks"]:
+            for idx, text, emb, extra in data["chunks"]:
                 sim = sum(a * b for a, b in zip(query_embedding, emb, strict=True))
                 scored.append(
                     ChunkHit(
@@ -175,6 +234,9 @@ class InMemoryVectorStore:
                         chunk_idx=idx,
                         text=text,
                         distance=1.0 - sim,
+                        section=extra.get("section"),
+                        section_path=extra.get("section_path"),
+                        char_start=extra.get("char_start"),
                     )
                 )
         scored.sort(key=lambda h: h.distance)

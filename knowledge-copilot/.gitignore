@@ -10,6 +10,7 @@ __pycache__/
 # 本地数据
 *.db
 chroma_db/
+data/
 
 # 工具缓存
 .pytest_cache/

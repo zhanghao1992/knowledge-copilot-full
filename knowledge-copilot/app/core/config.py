@@ -34,6 +34,22 @@ class Settings(BaseSettings):
     embedding_model: str = "BAAI/bge-small-zh-v1.5"
     # Chroma 持久化目录（相对项目根，运行 uvicorn 的目录）
     vector_db_path: str = "./chroma_db"
+    # 第 7 周：BM25 关键词索引的语料落盘文件（索引本身可由语料重建，只存语料）
+    keyword_index_path: str = "./data/bm25_corpus.json"
+
+    # 第 7 周：cross-encoder 重排。默认关闭——用 eval 数字证明有收益再开（多一次模型计算）
+    rerank_enabled: bool = False
+    rerank_model: str = "BAAI/bge-reranker-v2-m3"
+
+    # 第 7 周：混合检索的相关性门槛（经验值，按 bge-small-zh + eval 语料校准；
+    # 换 embedding 模型必须用 evals/rag_qa.jsonl 重新校准）。
+    # 向量余弦距离上限（越小越严，真实 bge 相关问题约 0.2~0.35，无答案噪声 0.45+）；
+    # BM25 分下限（大库口径，常见词碰巧命中约 1~2，实义词命中 4+）。
+    # 注意 BM25 绝对分量纲随语料规模漂移（IDF/avgdl 依赖文档数）：线上在
+    # keyword_index.adaptive_min_score 里按 owner 文档数从 1.5 线性收敛到这里的 3.0，
+    # 否则单文档小库里的错误码命中（实测 2.77 分）会被固定 3.0 误杀。
+    vector_max_distance: float = 0.40
+    keyword_min_score: float = 3.0
 
     @model_validator(mode="after")
     def _fail_fast_in_production(self) -> "Settings":

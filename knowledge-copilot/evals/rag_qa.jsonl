@@ -1,0 +1,17 @@
+{"question": "入职发放的办公电脑是什么配置", "expected_section": "办公设备", "should_answer": true, "type": "fact"}
+{"question": "年假有多少天", "expected_section": "年假制度", "should_answer": true, "type": "fact"}
+{"question": "报销单需要谁签字", "expected_section": "费用报销", "should_answer": true, "type": "cross_paragraph"}
+{"question": "错误码 E5023 是什么意思", "expected_section": "错误码表", "should_answer": true, "type": "exact_code"}
+{"question": "打印机连接的是哪个无线网络", "expected_section": "办公网络", "should_answer": true, "type": "exact_code"}
+{"question": "型号 A17-pro 的设备多久换一次", "expected_section": "办公设备", "should_answer": true, "type": "exact_code"}
+{"question": "加班调休要在多久内使用", "expected_section": "考勤与加班", "should_answer": true, "type": "fact"}
+{"question": "会议室最多提前多久预约", "expected_section": "会议室", "should_answer": true, "type": "fact"}
+{"question": "供应商 ZK-88 的付款账期是多少天", "expected_section": "供应商信息", "should_answer": true, "type": "exact_code"}
+{"question": "客服分机号 8023 对应哪个部门", "expected_section": "通讯录", "should_answer": true, "type": "exact_code"}
+{"question": "试用期多长时间", "expected_section": "入职与试用", "should_answer": true, "type": "fact"}
+{"question": "报销超过多少钱需要总监预审批", "expected_section": "费用报销", "should_answer": true, "type": "cross_paragraph"}
+{"question": "公司明年的股票上市计划是什么", "expected_section": null, "should_answer": false, "type": "unanswerable"}
+{"question": "CEO 的私人手机号是多少", "expected_section": null, "should_answer": false, "type": "unanswerable"}
+{"question": "员工每月工资具体是多少", "expected_section": null, "should_answer": false, "type": "unanswerable"}
+{"question": "那它可以拆开休吗", "expected_section": "年假制度", "should_answer": true, "type": "followup", "history": [{"role": "user", "content": "年假有多少天"}, {"role": "assistant", "content": "入职满一年每年有十二天带薪年假。"}]}
+{"question": "这个报错多久会自己恢复", "expected_section": "错误码表", "should_answer": true, "type": "followup", "history": [{"role": "user", "content": "错误码 E5023 是什么"}, {"role": "assistant", "content": "E5023 表示网关超时。"}]}

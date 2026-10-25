@@ -182,10 +182,17 @@ class DocumentTags(BaseModel):
 # ---- 第 6 周：最小 RAG ----------------------------------------------------
 
 
+class ChatMessage(BaseModel):
+    role: str = Field(pattern="^(user|assistant)$")
+    content: str = Field(min_length=1, max_length=4000)
+
+
 class RagAskIn(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     question: str = Field(min_length=1, max_length=2000, description="针对我的文档的提问")
+    # 第 7 周：可选的最近对话历史，用于把追问（「那它呢」）改写成完整问题
+    history: list[ChatMessage] = Field(default_factory=list, max_length=6)
 
 
 class RagSource(BaseModel):
@@ -194,7 +201,13 @@ class RagSource(BaseModel):
     title: str
     chunk_idx: int
     snippet: str
-    distance: float
+    section: str | None = None
+    section_path: list[str] | None = None
+    char_start: int | None = None
+    # 检索过程分（观察/评估用）：向量距离越小越好，BM25/RRF 分越大越好
+    distance: float | None = None
+    keyword_score: float | None = None
+    rrf_score: float | None = None
 
 
 class RagAnswerOut(BaseModel):
