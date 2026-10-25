@@ -3,19 +3,10 @@
  * 导航项按后端当前能力列出；管理员入口仅对 role=admin 显示（后端另有强制校验）。
  */
 
-import type { ReactNode } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import { useAuth } from "@/auth/AuthContext";
 
-interface NavItem {
-  to: string;
-  label: string;
-  icon: string;
-  adminOnly?: boolean;
-  end?: boolean;
-}
-
-const NAV_ITEMS: NavItem[] = [
+const NAV_ITEMS = [
   { to: "/", label: "总览", icon: "🏠", end: true },
   { to: "/documents", label: "我的文档", icon: "📄" },
   { to: "/rag", label: "知识库问答", icon: "🔎", end: true },
@@ -26,7 +17,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: "/echo", label: "接口演练", icon: "🧪" },
 ];
 
-export function AppLayout({ children }: { children: ReactNode }) {
+export function AppLayout({ children }) {
   const { user, isAdmin, logout } = useAuth();
   const navigate = useNavigate();
 
@@ -62,7 +53,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
 
         <div className="app-sidebar-footer muted text-sm">
           <div>AI 全栈 12 周</div>
-          <div>当前：第 6 周 · Embedding 与最小 RAG</div>
+          <div>当前：第 7 周 · RAG 工程化（混合检索）</div>
         </div>
       </aside>
 

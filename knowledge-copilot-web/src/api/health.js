@@ -5,8 +5,7 @@
  */
 
 import { http } from "./client";
-import type * as T from "./types";
 
 export function health() {
-  return http.get<T.HealthOut>("/health");
+  return http.get("/health");
 }

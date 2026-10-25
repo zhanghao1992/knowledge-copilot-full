@@ -1,19 +1,20 @@
 # knowledge-copilot-web（知识副驾 · Web 端）
 
 [`../knowledge-copilot`](../knowledge-copilot) FastAPI 后端的配套前端，前后端**同周同步升级**。
-当前覆盖：**第 5 周 · 第一个 LLM API**（登录注册、JWT 鉴权、文档 CRUD、属主隔离、管理员页，
-加上单轮问答、多轮会话、结构化输出三个 LLM 页面）。
+当前覆盖：**第 7 周 · RAG 工程化**（登录注册、JWT 鉴权、文档 CRUD、属主隔离、管理员页、
+单轮问答、多轮会话、结构化输出，加上混合检索的知识库问答页：sources 引用列表）。
 
 > 第 10 周课程（`../学习文档/week10-streaming-react.md`）会在本工程上演进：
 > SSE 流式问答、打字机渲染、AbortController 中断、Agent 过程可视化——本工程已为此预留位置（见 `src/features/README.md`）。
 
 ## 技术栈
 
-- React 18 + TypeScript（strict）
-- Vite 7（开发代理 `/api → 127.0.0.1:8000`）
+- React 18 + **JavaScript（JSX）**：不使用 TypeScript，靠约定 + 运行时保证；
+  后端 Pydantic schema 是接口形状的唯一事实来源（见 `docs/api-mapping.md`）
+- Vite 7（开发代理 `/api → 127.0.0.1:8001`）
 - React Router 6
 - **零 UI 框架 / 零 HTTP 库**：手写 fetch 客户端 + CSS 变量设计令牌，
-  和后端教学风格保持一致——每一层都能读懂，第 10 周手写 SSE 时只需要再加一个 `sse.ts`。
+  和后端教学风格保持一致——每一层都能读懂，第 10 周手写 SSE 时只需要再加一个 `sse.js`。
 
 ## 快速开始
 
@@ -22,17 +23,16 @@
 ```bash
 # 终端 1：后端（在 ../knowledge-copilot）
 cd ../knowledge-copilot
-uv run uvicorn app.main:app --reload          # http://127.0.0.1:8000
+uv run uvicorn app.main:app --reload --port 8001   # http://127.0.0.1:8001
 
 # 终端 2：前端（本目录）
 npm install
-npm run dev                                   # http://127.0.0.1:5173
+npm run dev                                        # http://127.0.0.1:5174
 ```
 
-浏览器打开 http://127.0.0.1:5173 ，先注册账号。
-开发期 API 请求走 Vite 代理（见 `vite.config.ts`），无 CORS 问题；
-后端 `APP_CORS_ORIGINS` 默认也已放行 `http://localhost:5173`（注意：Vite 输出的是 127.0.0.1，
-两条路都已覆盖——代理同源 + CORS 放行 localhost）。
+浏览器打开 http://127.0.0.1:5174 ，先注册账号。
+开发期 API 请求走 Vite 代理（见 `vite.config.js`），无 CORS 问题。
+后端换端口时用 `BACKEND_PORT=8010 npm run dev` 覆盖代理目标。
 
 想体验管理员页，把账号在数据库里提权：
 
@@ -50,36 +50,38 @@ UPDATE users SET role='admin' WHERE email='you@example.com';
 |---|---|---|
 | `VITE_API_BASE_URL` | `/api/v1` | API 前缀。开发留默认走代理；生产可写完整域名，如 `https://api.example.com/api/v1` |
 
-后端换端口启动时（如 8001），用 `BACKEND_PORT=8001 npm run dev` 覆盖代理目标。
+后端换端口启动时（如 8010），用 `BACKEND_PORT=8010 npm run dev` 覆盖代理目标。
 
 ## 目录结构
 
 ```
 src/
-  main.tsx                # 入口
-  App.tsx                 # 路由表（对照后端路由）
+  main.jsx                # 入口
+  App.jsx                 # 路由表（对照后端路由）
   api/
-    client.ts             # fetch 封装：Bearer 注入、统一错误、401 全局登出
-    types.ts              # ★ 后端 schemas.py 的 TS 镜像（同步第一锚点）
-    auth.ts documents.ts admin.ts echo.ts health.ts
-    chat.ts                # W5：/chat、/chat/tags、/conversations（非流式；SSE 在 W10）
+    client.js             # fetch 封装：Bearer 注入、统一错误、401 全局登出
+                          # （接口形状对照后端 schemas.py，见 docs/api-mapping.md）
+    auth.js documents.js admin.js echo.js health.js
+    chat.js               # W5：/chat、/chat/tags、/conversations（非流式；SSE 在 W10）
+    rag.js                # W6/W7：/rag/ask（answer + sources 引用）
   auth/
-    AuthContext.tsx       # 登录态：token 持久化 + /auth/me hydrate + RBAC 判断
+    AuthContext.jsx       # 登录态：token 持久化 + /auth/me hydrate + RBAC 判断
   components/
-    AppLayout.tsx         # 侧栏 + 顶栏框架（NAV_ITEMS 对照后端能力）
-    RequireAuth.tsx       # 登录守卫 + RequireAdmin（前端 UX，后端另有强制校验）
-    Modal.tsx             # 模态框 / ConfirmDialog
-    Pagination.tsx        # skip/limit/total 分页（对照后端 Page[T]）
-    StateViews.tsx        # Loading / ErrorState / EmptyState
-    Toast.tsx             # 轻提示
+    AppLayout.jsx         # 侧栏 + 顶栏框架（NAV_ITEMS 对照后端能力）
+    RequireAuth.jsx       # 登录守卫 + RequireAdmin（前端 UX，后端另有强制校验）
+    Modal.jsx             # 模态框 / ConfirmDialog
+    Pagination.jsx        # skip/limit/total 分页（对照后端 Page[T]）
+    StateViews.jsx        # Loading / ErrorState / EmptyState
+    Toast.jsx             # 轻提示
   pages/
     auth/                 # 登录、注册
-    DashboardPage.tsx     # 总览：健康状态 + 接口×前端覆盖清单 + 12 周路线
+    DashboardPage.jsx     # 总览：健康状态 + 接口×前端覆盖清单 + 12 周路线
     documents/            # 我的文档（REST 五接口完整闭环）
     admin/                # 用户管理（仅 admin）
     echo/                 # /echo /hello /health 接口演练
   features/
     llm-chat/             # W5：单轮问答 / 多轮会话 / 结构化输出（见 features/README.md）
+    rag/                  # W6/W7：知识库问答（混合检索 + sources）
   # 后续周次功能落点（features/README.md 里有逐周映射表）
   styles/                 # index.css 设计令牌 + app.css 布局
 ```
@@ -96,22 +98,25 @@ src/
    但前端也不发）；越权访问他人文档后端返回 **404 而非 403**，UI 同样按「不存在」处理。
 4. **分页**：`skip/limit/total`，limit 范围 1~100。
 5. **PATCH 语义**：字段缺省或 `null` 表示不改；编辑页只提交真正改动的字段。
-6. **LLM（W5）**：本周只接非流式接口；模型错误（key/限流/超时/结构化失败）同样是统一错误信封，
-   前端按普通 `ApiError` 展示。`finish_reason !== "stop"` 用 warning 样式提示可能被截断；
-   `estimated_prompt_tokens` 只是 tiktoken 估算，记账只认真实 usage。打字机流式在 W10。
+6. **LLM（W5）**：非流式接口；模型错误（key/限流/超时/结构化失败）同样是统一错误信封，
+   前端按普通 `ApiError` 展示。`finish_reason !== "stop"` 用 warning 样式提示可能被截断。
+   打字机流式在 W10。
+7. **RAG（W7）**：`/rag/ask` 返回 `answer` + `sources[]`，sources 的 `index` 与答案里的
+   `[n]` 行内引用对齐；`hit_count=0` 时后端直接拒答（两路检索皆空），UI 提示资料不足。
 
 ## 质量检查
 
 ```bash
-npm run typecheck     # tsc --noEmit（strict + noUnusedLocals）
-npm run build         # 类型检查 + 生产构建到 dist/
+npm run build         # 生产构建到 dist/（无 TS 编译步骤，vite 直接打包 JSX）
 npm run preview       # 本地预览构建产物
 ```
 
+没有 TypeScript 类型检查；形状一致性靠 `docs/api-mapping.md` 对照 + 浏览器冒烟保证。
+
 ## 前后端同步升级流程（每周）
 
-1. 后端 `app/schemas.py` 改动 → 同步改 `src/api/types.ts`。
+1. 后端 `app/schemas.py` 改动 → 同步改 `docs/api-mapping.md`（接口形状的唯一对照表）。
 2. 后端新增路由 → `src/api/` 加模块；页面进 `src/features/` 或 `src/pages/`。
-3. 挂路由 `src/App.tsx` + 导航 `AppLayout.tsx` + 总览覆盖清单 `DashboardPage.tsx`。
-4. `npm run typecheck && npm run build`，然后浏览器冒烟（注册→登录→建文档→越权验证）。
+3. 挂路由 `src/App.jsx` + 导航 `AppLayout.jsx` + 总览覆盖清单 `DashboardPage.jsx`。
+4. `npm run build`，然后浏览器冒烟（注册→登录→建文档→越权验证）。
 5. 后端若改鉴权/错误信封等横切约定，先改 `docs/api-mapping.md`。

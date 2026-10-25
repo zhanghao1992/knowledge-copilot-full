@@ -3,7 +3,7 @@
  * 纯 React + CSS 实现：Esc 关闭、遮罩点击关闭、打开时锁滚动。
  */
 
-import { useEffect, type ReactNode } from "react";
+import { useEffect } from "react";
 
 export function Modal({
   open,
@@ -12,17 +12,10 @@ export function Modal({
   children,
   footer,
   width = 560,
-}: {
-  open: boolean;
-  title: string;
-  onClose: () => void;
-  children: ReactNode;
-  footer?: ReactNode;
-  width?: number;
 }) {
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
+    const onKey = (e) => {
       if (e.key === "Escape") onClose();
     };
     document.addEventListener("keydown", onKey);
@@ -71,15 +64,6 @@ export function ConfirmDialog({
   loading = false,
   onConfirm,
   onCancel,
-}: {
-  open: boolean;
-  title: string;
-  message: ReactNode;
-  confirmText?: string;
-  danger?: boolean;
-  loading?: boolean;
-  onConfirm: () => void;
-  onCancel: () => void;
 }) {
   return (
     <Modal

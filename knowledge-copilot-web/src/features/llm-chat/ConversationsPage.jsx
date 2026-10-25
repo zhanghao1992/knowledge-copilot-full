@@ -9,21 +9,20 @@
  * 本周消费非流式 POST；SSE 打字机在第 10 周。
  */
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ApiError } from "@/api/client";
 import * as chatApi from "@/api/chat";
-import type { ConversationOut, MessageOut } from "@/api/types";
 import { EmptyState, ErrorState, Loading } from "@/components/StateViews";
 
 export default function ConversationsPage() {
-  const [conversations, setConversations] = useState<ConversationOut[] | null>(null);
-  const [listError, setListError] = useState<string | null>(null);
-  const [activeId, setActiveId] = useState<number | null>(null);
+  const [conversations, setConversations] = useState(null);
+  const [listError, setListError] = useState(null);
+  const [activeId, setActiveId] = useState(null);
 
-  const [messages, setMessages] = useState<MessageOut[]>([]);
+  const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
-  const [sendError, setSendError] = useState<string | null>(null);
+  const [sendError, setSendError] = useState(null);
 
   const loadConversations = useCallback(async () => {
     setListError(null);
@@ -37,7 +36,7 @@ export default function ConversationsPage() {
     }
   }, []);
 
-  const loadMessages = useCallback(async (conversationId: number) => {
+  const loadMessages = useCallback(async (conversationId) => {
     setSendError(null);
     try {
       setMessages(await chatApi.listMessages(conversationId));
@@ -68,7 +67,7 @@ export default function ConversationsPage() {
     }
   };
 
-  const send = async (e: FormEvent) => {
+  const send = async (e) => {
     e.preventDefault();
     if (activeId === null || !draft.trim() || busy) return;
     setBusy(true);
@@ -168,7 +167,7 @@ export default function ConversationsPage() {
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.shiftKey) {
                       e.preventDefault();
-                      void send(e as unknown as FormEvent);
+                      void send(e);
                     }
                   }}
                 />

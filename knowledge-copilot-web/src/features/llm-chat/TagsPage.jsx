@@ -7,15 +7,14 @@
  * 前端拿到的是**已校验的类型安全对象**，可以直接渲染，不用自己 JSON.parse 兜底。
  */
 
-import { type FormEvent, useState } from "react";
+import { useState } from "react";
 import { ApiError } from "@/api/client";
 import * as chatApi from "@/api/chat";
-import type { DocumentTags } from "@/api/types";
 
 const SAMPLE = `我们计划在下个版本给知识副驾加上权限分级：免费用户每天只能问 20 次，
 企业版不限量并开放文档批量上传。商务侧已和两家试点客户谈妥，预计下月中旬上线。`;
 
-const CATEGORY_STYLE: Record<DocumentTags["category"], string> = {
+const CATEGORY_STYLE = {
   技术: "badge-user",
   产品: "badge-success",
   商务: "badge-warning",
@@ -24,11 +23,11 @@ const CATEGORY_STYLE: Record<DocumentTags["category"], string> = {
 
 export default function TagsPage() {
   const [content, setContent] = useState(SAMPLE);
-  const [result, setResult] = useState<DocumentTags | null>(null);
+  const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(null);
 
-  const submit = async (e: FormEvent) => {
+  const submit = async (e) => {
     e.preventDefault();
     if (!content.trim()) {
       setError("文本不能为空");

@@ -12,33 +12,27 @@
  */
 
 import { http } from "./client";
-import type * as T from "./types";
 
-export interface ListParams {
-  skip?: number;
-  limit?: number;
-}
-
-export function listDocuments(params: ListParams = {}) {
+export function listDocuments(params = {}) {
   const search = new URLSearchParams();
   if (params.skip !== undefined) search.set("skip", String(params.skip));
   if (params.limit !== undefined) search.set("limit", String(params.limit));
   const qs = search.toString();
-  return http.get<T.Page<T.DocumentOut>>(`/documents${qs ? `?${qs}` : ""}`);
+  return http.get(`/documents${qs ? `?${qs}` : ""}`);
 }
 
-export function createDocument(body: T.DocumentIn) {
-  return http.post<T.DocumentOut>("/documents", body);
+export function createDocument(body) {
+  return http.post("/documents", body);
 }
 
-export function getDocument(id: number) {
-  return http.get<T.DocumentOut>(`/documents/${id}`);
+export function getDocument(id) {
+  return http.get(`/documents/${id}`);
 }
 
-export function patchDocument(id: number, body: T.DocumentPatch) {
-  return http.patch<T.DocumentOut>(`/documents/${id}`, body);
+export function patchDocument(id, body) {
+  return http.patch(`/documents/${id}`, body);
 }
 
-export function deleteDocument(id: number) {
-  return http.delete<void>(`/documents/${id}`);
+export function deleteDocument(id) {
+  return http.delete(`/documents/${id}`);
 }

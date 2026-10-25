@@ -1,18 +1,18 @@
 /**
- * 知识库问答页（第 6 周：最小 RAG）—— 对应后端 POST /rag/ask。
+ * 知识库问答页（第 6/7 周：RAG）—— 对应后端 POST /rag/ask。
  *
  * 与「单轮问答」的区别：
- * - 问题先被 embedding 向量化，只在「当前用户自己的文档」里做语义检索（后端 where owner_id）；
- * - 检索到的片段被塞进 prompt，模型只能依据片段回答，且带来源 [n]；
+ * - 问题先被 embedding 向量化，在「当前用户自己的文档」里做混合检索
+ *   （向量 + BM25 两路召回 → RRF 融合，属主隔离在检索层强制）；
+ * - 检索到的父块整节被塞进 prompt，模型只能依据片段回答，且带来源 [n]；
  * - hit_count=0 时后端根本不调模型，直接返回"根据现有资料无法回答"（省钱 + 抗幻觉）。
  *
  * 本周先做非流式最小闭环；SSE 打字机、异步索引状态刷新按课程在第 10 周接入。
  */
 
-import { type FormEvent, useState } from "react";
+import { useState } from "react";
 import { ApiError } from "@/api/client";
 import * as ragApi from "@/api/rag";
-import type { RagAnswerOut } from "@/api/types";
 
 const SAMPLE_QUESTIONS = [
   "公司年假有几天？没休完怎么办？",
@@ -22,11 +22,11 @@ const SAMPLE_QUESTIONS = [
 
 export default function RagPage() {
   const [question, setQuestion] = useState("");
-  const [result, setResult] = useState<RagAnswerOut | null>(null);
+  const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(null);
 
-  const submit = async (e: FormEvent) => {
+  const submit = async (e) => {
     e.preventDefault();
     if (!question.trim()) {
       setError("问题不能为空");
@@ -107,7 +107,7 @@ export default function RagPage() {
             {result.sources.length > 0 && (
               <div style={{ marginTop: 16 }}>
                 <div className="field-label" style={{ marginBottom: 8 }}>
-                  参考来源（distance 是余弦距离，越小越相关）
+                  参考来源（混合检索：向量距离 / BM25 分 / RRF 融合分）
                 </div>
                 <div style={{ display: "grid", gap: 8 }}>
                   {result.sources.map((s) => (
@@ -115,9 +115,15 @@ export default function RagPage() {
                       <div className="field-row-between">
                         <strong>
                           [{s.index}] {s.title}
+                          {s.section ? <span className="muted"> · {s.section}</span> : null}
                         </strong>
                         <span className="muted text-sm mono">
-                          chunk #{s.chunk_idx} · dist {s.distance.toFixed(4)}
+                          chunk #{s.chunk_idx}
+                          {/* 纯 BM25 命中的来源没有向量距离，纯向量命中的没有 BM25 分，
+                              任一字段都可能为 null，必须显式判空否则 toFixed 直接白屏 */}
+                          {s.distance != null ? ` · dist ${s.distance.toFixed(4)}` : ""}
+                          {s.keyword_score != null ? ` · bm25 ${s.keyword_score.toFixed(2)}` : ""}
+                          {` · rrf ${s.rrf_score.toFixed(5)}`}
                         </span>
                       </div>
                       <p className="muted text-sm" style={{ margin: "6px 0 0" }}>

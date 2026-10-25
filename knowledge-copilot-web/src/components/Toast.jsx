@@ -10,28 +10,15 @@ import {
   useMemo,
   useRef,
   useState,
-  type ReactNode,
 } from "react";
 
-type ToastKind = "success" | "error" | "info";
+const ToastContext = createContext(null);
 
-interface ToastItem {
-  id: number;
-  kind: ToastKind;
-  message: string;
-}
-
-interface ToastContextValue {
-  notify: (message: string, kind?: ToastKind) => void;
-}
-
-const ToastContext = createContext<ToastContextValue | null>(null);
-
-export function ToastProvider({ children }: { children: ReactNode }) {
-  const [items, setItems] = useState<ToastItem[]>([]);
+export function ToastProvider({ children }) {
+  const [items, setItems] = useState([]);
   const nextId = useRef(1);
 
-  const notify = useCallback((message: string, kind: ToastKind = "info") => {
+  const notify = useCallback((message, kind = "info") => {
     const id = nextId.current++;
     setItems((prev) => [...prev, { id, kind, message }]);
     window.setTimeout(() => {
@@ -55,7 +42,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   );
 }
 
-export function useToast(): ToastContextValue {
+export function useToast() {
   const ctx = useContext(ToastContext);
   if (!ctx) throw new Error("useToast 必须在 <ToastProvider> 内使用");
   return ctx;

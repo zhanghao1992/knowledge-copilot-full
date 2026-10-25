@@ -6,12 +6,11 @@
  */
 
 import { http } from "./client";
-import type * as T from "./types";
 
-export function echo(body: T.EchoIn) {
-  return http.post<T.EchoOut>("/echo", body);
+export function echo(body) {
+  return http.post("/echo", body);
 }
 
 export function hello() {
-  return http.get<T.HelloOut>("/hello");
+  return http.get("/hello");
 }

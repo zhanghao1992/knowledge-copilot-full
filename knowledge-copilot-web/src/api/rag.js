@@ -8,8 +8,7 @@
  */
 
 import { http } from "./client";
-import type * as T from "./types";
 
-export function askRag(body: T.RagAskIn) {
-  return http.post<T.RagAnswerOut>("/rag/ask", body);
+export function askRag(body) {
+  return http.post("/rag/ask", body);
 }

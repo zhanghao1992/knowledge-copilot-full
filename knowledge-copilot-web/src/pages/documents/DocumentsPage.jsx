@@ -12,10 +12,9 @@
  * - 请求体永远不带 owner_id（后端 schema extra=ignore，带了也丢弃）。
  */
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState } from "react";
 import * as documentsApi from "@/api/documents";
 import { ApiError } from "@/api/client";
-import type { DocumentOut, DocumentStatus } from "@/api/types";
 import { useToast } from "@/components/Toast";
 import { EmptyState, ErrorState, Loading } from "@/components/StateViews";
 import { Pagination } from "@/components/Pagination";
@@ -23,13 +22,13 @@ import { ConfirmDialog, Modal } from "@/components/Modal";
 
 const PAGE_SIZE = 10;
 
-const STATUS_META: Record<DocumentStatus, { label: string; badge: string; hint: string }> = {
+const STATUS_META = {
   ready: { label: "可检索", badge: "badge-success", hint: "已切块并向量化，可用于知识库问答" },
   processing: { label: "索引中", badge: "badge-warning", hint: "正在切块 / 向量化" },
   failed: { label: "索引失败", badge: "badge-danger", hint: "索引过程出错，编辑后保存可重试" },
 };
 
-function StatusBadge({ status }: { status: DocumentStatus }) {
+function StatusBadge({ status }) {
   // 兼容理论上的未知状态（后端新增枚举时前端不崩）
   const meta = STATUS_META[status] ?? { label: status, badge: "badge-user", hint: "" };
   return (
@@ -39,23 +38,19 @@ function StatusBadge({ status }: { status: DocumentStatus }) {
   );
 }
 
-type EditorState =
-  | { mode: "closed" }
-  | { mode: "create" }
-  | { mode: "edit"; doc: DocumentOut };
-
 export default function DocumentsPage() {
   const { notify } = useToast();
   const [skip, setSkip] = useState(0);
 
-  const [items, setItems] = useState<DocumentOut[]>([]);
+  const [items, setItems] = useState([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(null);
 
-  const [editor, setEditor] = useState<EditorState>({ mode: "closed" });
-  const [viewing, setViewing] = useState<DocumentOut | null>(null);
-  const [deleting, setDeleting] = useState<DocumentOut | null>(null);
+  // editor：{ mode: "closed" } | { mode: "create" } | { mode: "edit", doc }
+  const [editor, setEditor] = useState({ mode: "closed" });
+  const [viewing, setViewing] = useState(null);
+  const [deleting, setDeleting] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -234,19 +229,15 @@ function DocumentEditor({
   doc,
   onClose,
   onSaved,
-}: {
-  doc: DocumentOut | null;
-  onClose: () => void;
-  onSaved: (doc: DocumentOut) => void;
 }) {
   const isEdit = doc !== null;
   const [title, setTitle] = useState(doc?.title ?? "");
   const [content, setContent] = useState(doc?.content ?? "");
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [error, setError] = useState(null);
+  const [fieldErrors, setFieldErrors] = useState({});
 
-  const handleSubmit = async (e: FormEvent) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError(null);
     setFieldErrors({});
@@ -263,10 +254,10 @@ function DocumentEditor({
 
     setSaving(true);
     try {
-      let saved: DocumentOut;
+      let saved;
       if (isEdit) {
         // PATCH 语义：只发改过的字段；没改就不发（undefined 字段不会序列化进 JSON）
-        const patch: { title?: string; content?: string } = {};
+        const patch = {};
         if (title !== doc.title) patch.title = title;
         if (content !== doc.content) patch.content = content;
         if (Object.keys(patch).length === 0) {

@@ -3,22 +3,21 @@
  * 用来直观验证：request_id 链路、Pydantic 422 校验、后端连通性。
  */
 
-import { type FormEvent, useState } from "react";
+import { useState } from "react";
 import * as echoApi from "@/api/echo";
 import * as healthApi from "@/api/health";
 import { ApiError } from "@/api/client";
-import type { EchoOut, HealthOut, HelloOut } from "@/api/types";
 
 export default function EchoLabPage() {
   const [message, setMessage] = useState("你好，全栈");
   const [times, setTimes] = useState(3);
-  const [result, setResult] = useState<EchoOut | null>(null);
-  const [hello, setHello] = useState<HelloOut | null>(null);
-  const [health, setHealth] = useState<HealthOut | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState(null);
+  const [hello, setHello] = useState(null);
+  const [health, setHealth] = useState(null);
+  const [busy, setBusy] = useState(null);
+  const [error, setError] = useState(null);
 
-  const runEcho = async (e: FormEvent) => {
+  const runEcho = async (e) => {
     e.preventDefault();
     setBusy("echo");
     setError(null);

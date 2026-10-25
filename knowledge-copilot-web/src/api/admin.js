@@ -6,8 +6,7 @@
  */
 
 import { http } from "./client";
-import type * as T from "./types";
 
 export function listUsers() {
-  return http.get<T.AdminUser[]>("/admin/users");
+  return http.get("/admin/users");
 }

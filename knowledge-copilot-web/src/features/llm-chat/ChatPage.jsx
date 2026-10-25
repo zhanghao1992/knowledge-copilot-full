@@ -9,12 +9,11 @@
  *   这里原样展示，为第 10 周 SSE 的 event:error 体验打底。
  */
 
-import { type FormEvent, useState } from "react";
+import { useState } from "react";
 import { ApiError } from "@/api/client";
 import * as chatApi from "@/api/chat";
-import type { ChatOut } from "@/api/types";
 
-const PRESETS: { label: string; value: number; hint: string }[] = [
+const PRESETS = [
   { label: "0 稳定", value: 0, hint: "抽取/分类" },
   { label: "0.3 默认", value: 0.3, hint: "问答" },
   { label: "1 发散", value: 1, hint: "创作" },
@@ -23,11 +22,11 @@ const PRESETS: { label: string; value: number; hint: string }[] = [
 export default function ChatPage() {
   const [message, setMessage] = useState("用一句话解释什么是 RAG");
   const [temperature, setTemperature] = useState(0.3);
-  const [result, setResult] = useState<ChatOut | null>(null);
+  const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(null);
 
-  const submit = async (e: FormEvent) => {
+  const submit = async (e) => {
     e.preventDefault();
     if (!message.trim()) {
       setError("问题不能为空");

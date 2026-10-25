@@ -8,11 +8,6 @@ export function Pagination({
   limit,
   total,
   onChange,
-}: {
-  skip: number;
-  limit: number;
-  total: number;
-  onChange: (skip: number) => void;
 }) {
   if (total === 0) return null;
 

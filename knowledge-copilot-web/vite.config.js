@@ -3,7 +3,7 @@
  * @Date: 2026-10-21 10:43:19
  * @LastEditors: 张浩 386708307@qq.com
  * @LastEditTime: 2026-10-22 10:50:37
- * @FilePath: /knowledge-copilot-web/vite.config.ts
+ * @FilePath: /knowledge-copilot-web/vite.config.js
  * @Description: 这是默认设置,请设置`customMade`, 打开koroFileHeader查看配置 进行设置: https://github.com/OBKoro1/koro1FileHeader/wiki/%E9%85%8D%E7%BD%AE
  */
 import { defineConfig } from "vite";

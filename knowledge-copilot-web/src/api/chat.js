@@ -13,39 +13,33 @@
  */
 
 import { http } from "./client";
-import type * as T from "./types";
 
-export function chatOnce(body: T.ChatIn) {
-  return http.post<T.ChatOut>("/chat", body);
+export function chatOnce(body) {
+  return http.post("/chat", body);
 }
 
-export function extractTags(body: T.DocumentTagsRequest) {
-  return http.post<T.DocumentTags>("/chat/tags", body);
+export function extractTags(body) {
+  return http.post("/chat/tags", body);
 }
 
-export interface ListConversationsParams {
-  skip?: number;
-  limit?: number;
-}
-
-export function listConversations(params: ListConversationsParams = {}) {
+export function listConversations(params = {}) {
   const search = new URLSearchParams();
   if (params.skip !== undefined) search.set("skip", String(params.skip));
   if (params.limit !== undefined) search.set("limit", String(params.limit));
   const qs = search.toString();
-  return http.get<T.Page<T.ConversationOut>>(`/conversations${qs ? `?${qs}` : ""}`);
+  return http.get(`/conversations${qs ? `?${qs}` : ""}`);
 }
 
-export function createConversation(body: T.ConversationCreateIn = {}) {
-  return http.post<T.ConversationOut>("/conversations", body);
+export function createConversation(body = {}) {
+  return http.post("/conversations", body);
 }
 
-export function listMessages(conversationId: number) {
-  return http.get<T.MessageOut[]>(`/conversations/${conversationId}/messages`);
+export function listMessages(conversationId) {
+  return http.get(`/conversations/${conversationId}/messages`);
 }
 
-export function postMessage(conversationId: number, body: T.ConversationMessageIn) {
-  return http.post<T.ConversationReplyOut>(
+export function postMessage(conversationId, body) {
+  return http.post(
     `/conversations/${conversationId}/messages`,
     body,
   );

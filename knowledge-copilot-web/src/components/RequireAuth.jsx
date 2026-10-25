@@ -6,12 +6,11 @@
  * - 非 admin 访问 /admin -> 展示 403 页（后端 require_role 同样 403）。
  */
 
-import type { ReactNode } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "@/auth/AuthContext";
 import { Loading } from "@/components/StateViews";
 
-export function RequireAuth({ children }: { children: ReactNode }) {
+export function RequireAuth({ children }) {
   const { isAuthenticated, initializing } = useAuth();
   const location = useLocation();
 
@@ -30,7 +29,7 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
-export function RequireAdmin({ children }: { children: ReactNode }) {
+export function RequireAdmin({ children }) {
   const { isAdmin } = useAuth();
   if (!isAdmin) {
     return (

@@ -8,17 +8,8 @@ import { Link } from "react-router-dom";
 import { useAuth } from "@/auth/AuthContext";
 import * as healthApi from "@/api/health";
 import * as documentsApi from "@/api/documents";
-import type { HealthOut } from "@/api/types";
 
-interface ApiItem {
-  method: string;
-  path: string;
-  desc: string;
-  week: number;
-  ready: boolean;
-}
-
-const API_INVENTORY: ApiItem[] = [
+const API_INVENTORY = [
   { method: "GET", path: "/health", desc: "健康检查", week: 1, ready: true },
   { method: "POST", path: "/echo", desc: "入参校验演示", week: 1, ready: true },
   { method: "POST", path: "/auth/register", desc: "注册（argon2 哈希）", week: 4, ready: true },
@@ -32,26 +23,26 @@ const API_INVENTORY: ApiItem[] = [
   { method: "GET/POST", path: "/conversations", desc: "多轮会话列表 / 新建", week: 5, ready: true },
   { method: "GET/POST", path: "/conversations/{id}/messages", desc: "会话消息（全量历史拼接）", week: 5, ready: true },
   { method: "POST", path: "/chat/stream", desc: "SSE 流式问答（打字机）", week: 10, ready: false },
-  { method: "POST", path: "/rag/ask", desc: "RAG 检索增强问答", week: 7, ready: false },
+  { method: "POST", path: "/rag/ask", desc: "混合检索 RAG 问答（向量+BM25/RRF）", week: 7, ready: true },
 ];
 
 const ROADMAP = [
-  { week: "1-3", title: "FastAPI / 分层 / SQL", state: "done" as const },
-  { week: "4", title: "ORM + 认证授权", state: "done" as const },
-  { week: "5", title: "第一个 LLM API（当前）", state: "current" as const },
-  { week: "6", title: "Embedding 与向量库", state: "todo" as const },
-  { week: "7", title: "RAG 工程化", state: "todo" as const },
-  { week: "8", title: "Function Calling / 工具", state: "todo" as const },
-  { week: "9", title: "LangGraph Agent", state: "todo" as const },
-  { week: "10", title: "SSE + React 全栈联调", state: "todo" as const },
-  { week: "11", title: "可观测性与评测", state: "todo" as const },
-  { week: "12", title: "生产部署", state: "todo" as const },
+  { week: "1-3", title: "FastAPI / 分层 / SQL", state: "done" },
+  { week: "4", title: "ORM + 认证授权", state: "done" },
+  { week: "5", title: "第一个 LLM API", state: "done" },
+  { week: "6", title: "Embedding 与向量库", state: "done" },
+  { week: "7", title: "RAG 工程化（当前）", state: "current" },
+  { week: "8", title: "Function Calling / 工具", state: "todo" },
+  { week: "9", title: "LangGraph Agent", state: "todo" },
+  { week: "10", title: "SSE + React 全栈联调", state: "todo" },
+  { week: "11", title: "可观测性与评测", state: "todo" },
+  { week: "12", title: "生产部署", state: "todo" },
 ];
 
 export default function DashboardPage() {
   const { user } = useAuth();
-  const [health, setHealth] = useState<HealthOut | null>(null);
-  const [docTotal, setDocTotal] = useState<number | null>(null);
+  const [health, setHealth] = useState(null);
+  const [docTotal, setDocTotal] = useState(null);
 
   useEffect(() => {
     healthApi.health().then(setHealth).catch(() => setHealth(null));
@@ -127,11 +118,12 @@ export default function DashboardPage() {
         </div>
         <p className="muted text-sm" style={{ padding: "0 16px 14px" }}>
           完整契约以后端自动生成的 Swagger 为准：后端启动后访问
-          <a href="http://127.0.0.1:8000/docs" target="_blank" rel="noreferrer">
-            {" "}http://127.0.0.1:8000/docs
+          <a href="http://127.0.0.1:8001/docs" target="_blank" rel="noreferrer">
+            {" "}http://127.0.0.1:8001/docs
           </a>
           。快捷入口：<Link to="/documents">我的文档</Link> · <Link to="/chat">单轮问答</Link> ·{" "}
-          <Link to="/conversations">多轮会话</Link> · <Link to="/chat/tags">结构化输出</Link>
+          <Link to="/conversations">多轮会话</Link> · <Link to="/chat/tags">结构化输出</Link> ·{" "}
+          <Link to="/rag">知识库问答</Link>
           {user?.role === "admin" && <> · <Link to="/admin/users">用户管理</Link></>}
         </p>
       </section>

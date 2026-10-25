@@ -6,15 +6,14 @@
 import { useCallback, useEffect, useState } from "react";
 import * as adminApi from "@/api/admin";
 import { ApiError } from "@/api/client";
-import type { AdminUser } from "@/api/types";
 import { EmptyState, ErrorState, Loading } from "@/components/StateViews";
 import { useAuth } from "@/auth/AuthContext";
 
 export default function AdminUsersPage() {
   const { user } = useAuth();
-  const [rows, setRows] = useState<AdminUser[]>([]);
+  const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);

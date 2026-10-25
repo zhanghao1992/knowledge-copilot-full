@@ -1,8 +1,6 @@
 /** 通用状态视图：加载中 / 空状态 / 接口错误的重试 */
 
-import type { ReactNode } from "react";
-
-export function Loading({ text = "加载中…" }: { text?: string }) {
+export function Loading({ text = "加载中…" }) {
   return (
     <div className="loading-block" role="status" aria-live="polite">
       <span className="spinner" style={{ color: "var(--color-primary)" }} />
@@ -14,9 +12,6 @@ export function Loading({ text = "加载中…" }: { text?: string }) {
 export function ErrorState({
   message,
   onRetry,
-}: {
-  message: string;
-  onRetry?: () => void;
 }) {
   return (
     <div className="loading-block" style={{ flexDirection: "column", gap: 14 }}>
@@ -37,11 +32,6 @@ export function EmptyState({
   title,
   description,
   action,
-}: {
-  icon?: ReactNode;
-  title: string;
-  description?: string;
-  action?: ReactNode;
 }) {
   return (
     <div

@@ -9,28 +9,28 @@
 
 | 主题 | 后端实现 | 前端实现 |
 |---|---|---|
-| API 前缀 | `main.py: API_PREFIX = "/api/v1"` | `client.ts: BASE_URL`（env `VITE_API_BASE_URL`，默认 `/api/v1`，dev 走 Vite 代理） |
-| 业务错误体 | `core/errors.py: AppError` → `main.py` 处理器 → `{"error":{"code","message"}}` | `client.ts: buildError` 解析为 `ApiError(status, code, message)` |
+| API 前缀 | `main.py: API_PREFIX = "/api/v1"` | `client.js: BASE_URL`（env `VITE_API_BASE_URL`，默认 `/api/v1`，dev 走 Vite 代理） |
+| 业务错误体 | `core/errors.py: AppError` → `main.py` 处理器 → `{"error":{"code","message"}}` | `client.js: buildError` 解析为 `ApiError(status, code, message)` |
 | 参数校验错误 | FastAPI/Pydantic 自动 422 `{"detail":[{"loc","msg","type"}]}` | 拍平为 `ApiError.fieldErrors = {字段: msg}` 显示在表单对应字段下 |
 | 网络失败 | — | fetch reject → `ApiError(0, "network_error", "无法连接服务器…")` |
-| 认证方案 | `deps.py: HTTPBearer(auto_error=False)` | `client.ts` 自动加 `Authorization: Bearer <token>` |
+| 认证方案 | `deps.py: HTTPBearer(auto_error=False)` | `client.js` 自动加 `Authorization: Bearer <token>` |
 | token 生命周期 | JWT，默认 30 分钟（`APP_ACCESS_TOKEN_EXPIRE_MINUTES`） | 存 localStorage；刷新页面用 `/auth/me` 验证；过期收到 401 自动登出 |
 | 权限 | `require_role("admin")` → 403 `forbidden` | `RequireAuth` / `RequireAdmin` 守卫 + 导航项按 role 隐藏（仅 UX） |
-| 分页信封 | `schemas.py: Page[T] {items,total,skip,limit}` | `types.ts: Page<T>`；`Pagination.tsx` |
-| CORS | `config.py: cors_origins` 默认 `http://localhost:5173` | dev 同源代理，不依赖 CORS；生产在后端精确配置前端域名 |
+| 分页信封 | `schemas.py: Page[T] {items,total,skip,limit}` | 前端按 `{items,total,skip,limit}` 读取（无 TS 镜像）；`Pagination.jsx` |
+| CORS | `config.py: cors_origins` 默认放行 5174 端口 | dev 同源代理（5174→8001），不依赖 CORS；生产在后端精确配置前端域名 |
 | request id | `deps.py: get_request_id`（读 `X-Request-Id` 头，缺省 uuid） | 接口演练页可直观看到；后续周次在错误日志里透传 |
 
 ## 2. 接口逐个对照
 
 ### health（W1）
-`app/api/routes/health.py` ↔ `src/api/health.ts`
+`app/api/routes/health.py` ↔ `src/api/health.js`
 
 | 方法 | 路径 | 请求 | 响应 | 备注 |
 |---|---|---|---|---|
-| GET | `/health` | — | `{status, environment, request_id}` | W12 扩展为 DB/Redis/LLM 依赖探针，届时在 TS 类型加字段 |
+| GET | `/health` | — | `{status, environment, request_id}` | W12 扩展为 DB/Redis/LLM 依赖探针，届时前端按返回读取新字段 |
 
 ### echo / hello（W1）
-`app/api/routes/echo.py` ↔ `src/api/echo.ts`
+`app/api/routes/echo.py` ↔ `src/api/echo.js`
 
 | 方法 | 路径 | 请求体 | 响应 | 失败 |
 |---|---|---|---|---|
@@ -38,7 +38,7 @@
 | GET | `/hello` | — | `{say, request_id}` | — |
 
 ### auth（W4）
-`app/api/routes/auth.py` ↔ `src/api/auth.ts` ↔ `src/auth/AuthContext.tsx`
+`app/api/routes/auth.py` ↔ `src/api/auth.js` ↔ `src/auth/AuthContext.jsx`
 
 | 方法 | 路径 | 请求体 | 成功响应 | 失败 |
 |---|---|---|---|---|
@@ -51,7 +51,7 @@
 前端特殊处理：登录接口 401 使用 `skipAuthRedirect`，只在表单提示、不触发全局登出。
 
 ### documents（W4）
-`app/api/routes/documents.py` ↔ `src/api/documents.ts` ↔ `src/pages/documents/`
+`app/api/routes/documents.py` ↔ `src/api/documents.js` ↔ `src/pages/documents/`
 
 | 方法 | 路径 | 请求 | 响应 | 失败 |
 |---|---|---|---|---|
@@ -65,17 +65,17 @@
 铁律：请求体不出现 `owner_id`；owner 以后端 JWT 解出的 `current_user.id` 为准。
 
 ### admin（W4）
-`app/api/routes/admin.py` ↔ `src/api/admin.ts` ↔ `src/pages/admin/AdminUsersPage.tsx`
+`app/api/routes/admin.py` ↔ `src/api/admin.js` ↔ `src/pages/admin/AdminUsersPage.jsx`
 
 | 方法 | 路径 | 响应 | 失败 |
 |---|---|---|---|
 | GET | `/admin/users` | 200 `Array<{id,email,name,role,document_count}>` | 401 / 403 `forbidden` |
 
 ### chat（W5）
-`app/api/routes/chat.py` ↔ `src/api/chat.ts` ↔ `src/features/llm-chat/`
+`app/api/routes/chat.py` ↔ `src/api/chat.js` ↔ `src/features/llm-chat/`
 
 全部 Bearer 鉴权。本周消费**非流式**接口；`/chat/stream` 与 `/conversations/{id}/stream`
-（SSE）按课程在 W10 用手写 `sse.ts` 接入。
+（SSE）按课程在 W10 用手写 `sse.js` 接入。
 
 | 方法 | 路径 | 请求体 | 成功响应 | 失败 |
 |---|---|---|---|---|
@@ -99,23 +99,35 @@
   `llm_invalid_output` 结构化失败；前端用 `ApiError.message` 原样展示即可。
   流式开始后出错则只能进 SSE `event: error`（W10 处理）。
 
-## 3. 数据模型对照（ORM ↔ TS）
+### rag（W7）
+`app/api/routes/rag.py` ↔ `src/api/rag.js` ↔ `src/features/rag/RagPage.jsx`
+
+| 方法 | 路径 | 请求体 | 成功响应 | 失败 |
+|---|---|---|---|---|
+| POST | `/rag/ask` | `{question:1..2000, history?:[{role,content}]}` | 200 `RagAnswerOut` | 401 / 422 / LLM 错误 |
+
+- `RagAnswerOut = {answer, hit_count, sources:[{index,doc_id,title,chunk_idx,section,section_path,char_start,snippet,distance,keyword_score,rrf_score}]}`。
+- `sources[].index` 与 answer 里的行内引用 `[n]` 对齐；两路检索皆空时 `hit_count=0`、
+  `sources=[]`，answer 固定为「根据现有资料无法回答」（后端短路，不调 LLM）。
+- 属主隔离在向量/BM25 两路各自强制，跨用户文档搜不到。
+
+## 3. 数据模型对照（ORM ↔ 前端对象）
 
 `app/models.py`：
 
 | 表 | 列 | 前端何时需要 |
 |---|---|---|
-| `users` | id, email(uniq), name, hashed_password（永不暴露）, role, created_at | 注册/资料只接触 UserOut，**没有也不会有密码字段的 TS 类型** |
+| `users` | id, email(uniq), name, hashed_password（永不暴露）, role, created_at | 注册/资料只接触 UserOut，响应里永远不会有密码字段 |
 | `documents` | id, title, content, owner_id(FK users, ON DELETE CASCADE), created_at | 当前 DocumentOut 未返回 created_at；后端若补到 schema，前端同步加可选字段 |
 | `conversations` | id, title, user_id(FK users, ON DELETE CASCADE), created_at | `ConversationOut` 暴露 id/title/user_id；属主隔离同 documents |
 | `messages` | id, conversation_id(FK, ON DELETE CASCADE), role, content, prompt_tokens, completion_tokens, created_at | user 消息 tokens 为 null；assistant 落真实 usage，为 W11 成本看板攒数据 |
 
 ## 4. 周次演进时的改法（预告）
 
-- **W5 LLM**（已完成）：`src/api/chat.ts` + `src/features/llm-chat/` 三个页面；
+- **W5 LLM**（已完成）：`src/api/chat.js` + `src/features/llm-chat/` 三个页面；
   非流式先行，错误走统一错误体；SSE 留到 W10。
 - **W6 上传**：后端若用 multipart，client 需新增 `postForm`（FormData 不设 Content-Type）；
   异步任务状态建议复用 `badge` 语义：`processing`(warning) / `ready`(success) / `failed`(danger)。
-- **W10 SSE**：新增 `src/api/sse.ts`，手写 `fetch + ReadableStream`，
+- **W10 SSE**：新增 `src/api/sse.js`，手写 `fetch + ReadableStream`，
   事件契约 `meta/token/sources/tool/interrupt/error/done` 与课程文档逐字对齐。
   详见 `src/features/README.md`。
