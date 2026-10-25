@@ -28,7 +28,9 @@ export default function LoginPage() {
       navigate(from, { replace: true });
     } catch (err) {
       if (err instanceof ApiError) {
-        setError(err.code === "invalid_credentials" ? "邮箱或密码错误" : err.message);
+        setError(
+          err.code === "invalid_credentials" ? "邮箱或密码错误" : err.message,
+        );
       } else {
         setError("登录失败，请稍后重试");
       }
@@ -48,7 +50,11 @@ export default function LoginPage() {
           登录以管理你的文档
         </p>
 
-        {error && <div className="alert alert-error" style={{ marginBottom: 16 }}>{error}</div>}
+        {error && (
+          <div className="alert alert-error" style={{ marginBottom: 16 }}>
+            {error}
+          </div>
+        )}
 
         <label className="field">
           <span className="field-label">邮箱</span>
@@ -76,7 +82,12 @@ export default function LoginPage() {
           />
         </label>
 
-        <button type="submit" className="btn btn-primary btn-block" disabled={submitting}>
+        <button
+          type="submit"
+          className="btn btn-primary btn-block"
+          disabled={submitting}
+          style={{ marginTop: 16 }}
+        >
           {submitting && <span className="spinner" />}
           登录
         </button>
