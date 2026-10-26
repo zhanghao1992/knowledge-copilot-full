@@ -1,7 +1,14 @@
 """应用配置：全部从环境变量 / .env 读取（对应 NestJS 的 ConfigModule）。"""
 
+from dotenv import load_dotenv
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# 先把 .env 注入进程环境（默认 override=False：真实环境变量优先）。
+# 必须在下方 Settings() 实例化之前执行：HF_ENDPOINT 这类无 APP_ 前缀的变量，
+# pydantic-settings 只会装进 Settings 对象、不会写进 os.environ，而 sentence-transformers
+# 底层的 huggingface_hub 只认真实环境变量（国内走 hf-mirror，避免启动时连 HF 官方站超时）。
+load_dotenv()
 
 
 class Settings(BaseSettings):
@@ -16,10 +23,15 @@ class Settings(BaseSettings):
 
     # CORS 允许的前端来源（生产环境通过 .env 精确指定真实域名，不要用 ["*"] 配凭证）
     # 用环境变量覆盖时写 JSON：APP_CORS_ORIGINS='["https://a.com","https://b.com"]'
-    cors_origins: list[str] = ["http://localhost:5173"]
+    cors_origins: list[str] = [
+        "http://localhost:5173",
+        "http://localhost:5174",
+    ]
 
     # 数据库（第 4 周 SQLAlchemy 接入；本地 Postgres 走 compose，测试用 SQLite 内存库）
-    database_url: str = "postgresql+asyncpg://copilot:copilot@localhost:5432/knowledge-copilot"
+    database_url: str = (
+        "postgresql+asyncpg://copilot:copilot@localhost:5432/knowledge-copilot"
+    )
 
     # JWT 签名密钥（信任根）：只从环境变量/.env 读，绝不写死、绝不进 git
     secret_key: str = "dev-only-change-me"
