@@ -1,11 +1,11 @@
 """FastAPI 应用入口。
 
-启动：uv run uvicorn app.main:app --reload
-文档：启动后访问 http://127.0.0.1:8000/docs
+启动：uv run uvicorn app.main:app --port 8001 --reload
+文档：启动后访问 http://127.0.0.1:8001/docs
 """
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -13,7 +13,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api.routes import admin, auth, chat, documents, echo, health, rag
+from app.api.routes import router as api_router
 from app.core.config import settings
 from app.core.errors import AppError
 from app.db import engine
@@ -21,11 +21,9 @@ from app.middleware.request_log import RequestLogMiddleware
 
 logger = logging.getLogger("uvicorn.error")
 
-API_PREFIX = "/api/v1"
-
 
 @asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
     # 启动：engine 是全局连接池，在此之前创建即可（首次连接惰性建立）
     logger.info("knowledge-copilot starting (env=%s)", settings.environment)
     yield
@@ -71,10 +69,15 @@ async def app_error_handler(_: Request, exc: AppError) -> JSONResponse:
 
 
 @app.exception_handler(RequestValidationError)
-async def validation_error_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
+async def validation_error_handler(
+    _: Request, exc: RequestValidationError
+) -> JSONResponse:
     """入参校验失败：也收敛到统一信封，同时保留可定位字段的 details（默认 422）。"""
     fields = [
-        {"field": ".".join(str(p) for p in err["loc"] if p != "body"), "msg": err["msg"]}
+        {
+            "field": ".".join(str(p) for p in err["loc"] if p != "body"),
+            "msg": err["msg"],
+        }
         for err in exc.errors()
     ]
     return JSONResponse(
@@ -93,14 +96,7 @@ async def unhandled_error_handler(request: Request, exc: Exception) -> JSONRespo
     )
 
 
-app.include_router(health.router, prefix=API_PREFIX)
-app.include_router(auth.router, prefix=API_PREFIX)
-app.include_router(documents.router, prefix=API_PREFIX)
-app.include_router(rag.router, prefix=API_PREFIX)
-app.include_router(chat.router, prefix=API_PREFIX)
-app.include_router(chat.conv_router, prefix=API_PREFIX)
-app.include_router(admin.router, prefix=API_PREFIX)
-app.include_router(echo.router, prefix=API_PREFIX)
+app.include_router(api_router)
 
 
 @app.get("/", tags=["meta"])
