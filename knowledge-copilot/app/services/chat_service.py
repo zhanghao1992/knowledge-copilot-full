@@ -21,7 +21,14 @@ from app.services.llm import (
 
 
 def build_messages(history: list[Message]) -> list[dict[str, str]]:
-    """system 提示词 + 按发生顺序排列的历史消息。"""
+    """system 提示词 + 按发生顺序排列的历史消息。
+
+    参数：history 为库中按时间正序取出的 Message（user/assistant 交替）。
+    返回：OpenAI 消息格式的 dict 列表，可直接传给 client.chat。
+
+    关键心智模型：LLM 本身无状态、没有「会话」概念。所谓多轮记忆，就是
+    服务端每次把完整历史重新发一遍——模型只看到这一次请求里的 messages。
+    """
 
     messages = [{"role": "system", "content": SYSTEM_PROMPT}]
     messages += [{"role": m.role, "content": m.content} for m in history]
@@ -31,7 +38,13 @@ def build_messages(history: list[Message]) -> list[dict[str, str]]:
 async def single_turn(
     client: LLMClient, text: str, temperature: float | None
 ) -> ChatOut:
-    """单轮对话：不落库、无历史，直接问直接答。"""
+    """单轮对话：不落库、无历史，直接问直接答。
+
+    参数：client 为注入的 LLM 客户端（真实/Fake 皆可）；temperature 为 None
+    时用默认 0.3（略偏确定，适合问答而非创作）。
+    返回：ChatOut，同时附 tiktoken 本地估算的输入 token，前端可与真实
+    usage 对照感知「估算 ≠ 计费」。
+    """
 
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
@@ -65,6 +78,12 @@ async def reply_in_conversation(
     3) 取全量历史拼 messages（system + user/assistant 交替）；
     4) 调模型；
     5) 存助手回答与真实 usage。
+
+    注意第 2、3 步的顺序：先存用户消息再取历史，本轮提问才会包含在
+    messages 里发给模型。
+    异常：会话不存在或不属于该用户时抛 AppError(conversation_not_found, 404)
+    ——返 404 而非 403，不向越权者泄露「这个 id 确实存在」。
+    返回：(用户消息 ORM 对象, 助手消息 ORM 对象, 模型调用结果)。
     """
 
     convo = await crud.chat.get_conversation_for_user(db, conversation_id, user_id)
@@ -95,7 +114,12 @@ async def reply_in_conversation(
 async def prepare_stream_turn(
     db: AsyncSession, conversation_id: int, user_id: int, text: str
 ) -> tuple[Conversation, list[dict[str, str]], Message]:
-    """流式开始前：校验属主（不合法直接抛 404，此时头还没发）、存用户消息、拼历史。"""
+    """流式开始前：校验属主（不合法直接抛 404，此时头还没发）、存用户消息、拼历史。
+
+    返回：(会话 ORM 对象, 拼好的 messages, 已落库的用户消息)。
+    必须在 SSE 响应头发出前完成：头一旦发出，错误就只能走 error 事件，
+    无法再返回 401/404 这类 HTTP 状态码。
+    """
 
     convo = await crud.chat.get_conversation_for_user(db, conversation_id, user_id)
     if convo is None:
@@ -111,7 +135,11 @@ async def persist_stream_reply(
     content: str,
     prompt_estimate: int,
 ) -> Message:
-    """流结束后落库助手回答。流式通常拿不到 usage，用 tiktoken 估算（非计费依据）。"""
+    """流结束后落库助手回答。流式通常拿不到 usage，用 tiktoken 估算（非计费依据）。
+
+    参数：content 为前端收齐增量后回传（或服务端累积）的完整回答；
+    prompt_estimate 为提问时算好的输入估算。返回：助手消息 ORM 对象。
+    """
 
     return await crud.chat.add_message(
         db,
@@ -126,7 +154,12 @@ async def persist_stream_reply(
 async def stream_deltas(
     client: LLMClient, messages: list[dict[str, str]], temperature: float
 ) -> AsyncIterator[str]:
-    """直接转发模型的增量文本；异常不在这里吞，交由路由包成 event: error。"""
+    """直接转发模型的增量文本；异常不在这里吞，交由路由包成 event: error。
+
+    这是一个 async 生成器（带 yield 的 async 函数），路由侧
+    ``async for delta in stream_deltas(...)`` 即可逐块产出 SSE data 行，
+    前端用 ReadableStream/fetch 逐块渲染打字机效果。
+    """
 
     async for delta in client.stream_chat(messages, temperature=temperature):
         yield delta

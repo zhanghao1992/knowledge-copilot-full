@@ -1,16 +1,31 @@
 """第 7 周 RAG 评测脚本：用黄金问答集驱动「基线 → 单变量优化」对照。
 
-用法（在项目根目录）：
+核心思想（week7 重点）：优化 RAG 不能靠「感觉变好了」，要先有一份带标准答案的
+黄金问答集 evals/rag_qa.jsonl，每次只改一个变量，用同一批题、同一组指标量化对比，
+这就是科学实验里的「单变量对照」，思路等同前端改性能时固定场景对比跑分。
+
+用法（在项目根目录 knowledge-copilot/；用 -m 运行以保证包导入路径正确）：
+    export UV_CACHE_DIR="$PWD/.uv-cache"
     HF_ENDPOINT=https://hf-mirror.com uv run python -m scripts.eval_rag
-    APP_RERANK_ENABLED=true HF_ENDPOINT=... uv run python -m scripts.eval_rag   # 开重排对照
+    APP_RERANK_ENABLED=true HF_ENDPOINT=https://hf-mirror.com \
+        uv run python -m scripts.eval_rag   # 开重排对照（会下载 cross-encoder）
+若不用 -m 也可：PYTHONPATH=. HF_ENDPOINT=... uv run python scripts/eval_rag.py
 
 对每个问题跑三种检索配置并打印 Recall@4 / MRR：
-    1. vector      纯向量（W6 基线）
-    2. hybrid      向量 + BM25 的 RRF 融合
-    3. hybrid+rr   混合后再过 cross-encoder 重排（需 APP_RERANK_ENABLED=true）
+    1. vector       纯向量（W6 基线）
+    2. hybrid       向量 + BM25 的 RRF 融合
+    3. hybrid+rr    混合后再过 cross-encoder 重排（需 APP_RERANK_ENABLED=true）
 追问型问题额外比较「原问题 vs 改写后问题」的召回；无答案型问题只检查是否两路皆空。
 
-只测检索层：不调用问答 LLM，秒级跑完、零 token 成本。
+指标含义：Recall@4=正确小节是否出现在前 4 个结果里（命中率）；
+MRR=正确结果第一次出现名次的倒数的平均（越靠前分越高，满分 1）。
+
+只测检索层：不调用问答 LLM，秒级跑完、零 token 成本——这也是它能当
+「每改一次代码就跑一遍」回归基准的原因。指标同时写入
+evals/last_retrieval_metrics.json，方便和上一次结果直接 diff。
+
+怎样算实验通过/有进步：hybrid 的 Recall@4 不低于 vector，
+且在「精确编号类」子集上明显更高；无答案型问题全部显示「OK 空」。
 """
 
 import json
@@ -36,6 +51,7 @@ RECALL_K = 20
 
 
 def load_cases() -> list[dict]:
+    """逐行读取黄金问答集 rag_qa.jsonl（每行一个 JSON case），跳过空行。"""
     return [
         json.loads(line)
         for line in QA_FILE.read_text(encoding="utf-8").splitlines()
@@ -84,7 +100,14 @@ def build_indexes(embedder):
 
 
 def make_retrievers(store, keyword, embedder, reranker=None):
+    """构造三种检索配置（同名闭包，共享同一套语料/索引以保证只变一个变量）。
+
+    返回 dict：vector（纯向量基线）、hybrid（双路 RRF 融合 + 共识门控）、
+    hybrid+rerank（在融合小池上再过 cross-encoder）。每个闭包吃问题字符串、返回 ScoredChunk 列表。
+    """
+
     def vector_only(question: str):
+        """配置1：只走向量召回（W6 基线），但同样过相关性门槛以保证与 hybrid 口径一致。"""
         from app.services.rag_service import _vector_hits_to_scored
 
         emb = embedder.embed_texts([question])[0]
@@ -117,6 +140,7 @@ def make_retrievers(store, keyword, embedder, reranker=None):
         return reciprocal_rank_fusion(v, k), v, k
 
     def hybrid(question: str):
+        """配置2：双路 RRF 融合后再过共识门控（拒答短路 + 共识），与线上同口径。"""
         # 与线上 hybrid_retrieve 完全同口径：融合后过共识门控
         from app.core.config import settings
         from app.services.retrieval import consensus_gate
@@ -125,6 +149,7 @@ def make_retrievers(store, keyword, embedder, reranker=None):
         return consensus_gate(fused, v, k, strong_keyword_score=settings.keyword_min_score)
 
     def hybrid_reranked(question: str):
+        """配置3：先 hybrid（含门控）拿到小池子，再用 cross-encoder 精排；未启用重排返空。"""
         # 与线上一致：先门控（拒答短路 + 共识），再在小池子上 cross-encoder 重排
         if reranker is None:
             return []
@@ -134,10 +159,12 @@ def make_retrievers(store, keyword, embedder, reranker=None):
 
 
 def section_from_scored(item):
+    """指标用的「命中粒度」提取器：评测以小节为单位判命中，而非整块文本。"""
     return item.section
 
 
 def main() -> int:
+    """跑全部检索配置 × 各题型子集，打印指标表并把结果落盘供 diff，返回进程退出码。"""
     from app.core.config import settings
     from app.services.embedding import LocalBGEEmbeddingClient
     from app.services.rerank import LocalCrossEncoderReranker

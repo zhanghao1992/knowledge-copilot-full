@@ -33,12 +33,14 @@ def test_register_duplicate_email_conflict(client):
     assert register(client).status_code == 201
     # 大小写归一化后也算同一邮箱
     r = register(client, email="A@x.com")
+    # 409 Conflict：资源（邮箱）已存在，防止注册出两个大小写不同的重复账号
     assert r.status_code == 409
     assert r.json()["error"]["code"] == "email_registered"
 
 
 def test_register_weak_password_rejected(client):
     r = register(client, password="short")  # < 8 位
+    # 422：入参不满足 schema 约束（密码长度），在校验层就被挡，弱密码进不了库
     assert r.status_code == 422
 
 

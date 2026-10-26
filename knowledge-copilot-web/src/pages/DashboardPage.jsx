@@ -9,6 +9,8 @@ import { useAuth } from "@/auth/AuthContext";
 import * as healthApi from "@/api/health";
 import * as documentsApi from "@/api/documents";
 
+// 下面两张表都是纯静态配置数组（不来自后端）：用数据驱动渲染表格/路线，
+// 新增一周内容时只需加一行，JSX 的 map 不用动
 const API_INVENTORY = [
   { method: "GET", path: "/health", desc: "健康检查", week: 1, ready: true },
   { method: "POST", path: "/echo", desc: "入参校验演示", week: 1, ready: true },
@@ -41,11 +43,16 @@ const ROADMAP = [
 
 export default function DashboardPage() {
   const { user } = useAuth();
+  // 两个指标各自独立请求、独立失败，互不阻塞；null 表示「未知/连不上」，渲染成 "—"
   const [health, setHealth] = useState(null);
   const [docTotal, setDocTotal] = useState(null);
 
   useEffect(() => {
+    // 挂载时并发拉取（两个 Promise 不互相 await）。这里失败选择静默置 null，
+    // 因为总览页不应因某个探针失败而整页报错
     healthApi.health().then(setHealth).catch(() => setHealth(null));
+    // 只要 total：limit:1 让后端只返回至多 1 条，但分页信封里的 total 仍是全量计数，
+    // 用最小传输量拿到「我的文档数」
     documentsApi
       .listDocuments({ limit: 1 })
       .then((p) => setDocTotal(p.total))

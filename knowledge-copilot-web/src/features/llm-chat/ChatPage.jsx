@@ -20,26 +20,33 @@ const PRESETS = [
 ];
 
 export default function ChatPage() {
+  // 五个状态各自单一职责：两个受控表单值 + 一次请求的结果/进行中/错误。
+  // 受控组件模式：输入框 value 绑定 state、onChange 回写，React 成为输入的唯一数据源。
   const [message, setMessage] = useState("用一句话解释什么是 RAG");
   const [temperature, setTemperature] = useState(0.3);
   const [result, setResult] = useState(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false); // 请求进行中：禁用按钮、显示 spinner，防重复提交
   const [error, setError] = useState(null);
 
   const submit = async (e) => {
+    // 阻止表单默认的整页提交（默认会刷新页面、丢掉 React 状态）
     e.preventDefault();
     if (!message.trim()) {
       setError("问题不能为空");
       return;
     }
+    // 发新请求前清掉上一次的结果与错误，避免界面上新旧回答混在一起
     setBusy(true);
     setError(null);
     setResult(null);
     try {
+      // temperature 直传后端作为采样温度；await 整个非流式响应，返回后一次性渲染
       setResult(await chatApi.chatOnce({ message: message.trim(), temperature }));
     } catch (err) {
+      // ApiError 是后端给了明确错误体；兜底文案防住非预期异常导致白屏
       setError(err instanceof ApiError ? err.message : "请求失败");
     } finally {
+      // 无论成功失败都恢复按钮；finally 是 loading 态必须配对收尾的地方
       setBusy(false);
     }
   };
@@ -72,6 +79,8 @@ export default function ChatPage() {
 
           <div className="field-row-between" style={{ marginBlock: 14 }}>
             <div className="temp-group">
+              {/* 温度预设只是帮初学者建立「低温度=确定、高温度=发散」的直觉，
+                  选中态用当前 temperature 与预设值相等来判断 */}
               {PRESETS.map((p) => (
                 <button
                   key={p.label}
@@ -99,6 +108,7 @@ export default function ChatPage() {
             <div className="chat-answer-body">{result.answer}</div>
             <div className="chat-meta">
               <span className="badge badge-user">model: {result.model}</span>
+              {/* finish_reason：stop=模型自然说完；length=撞到 max_tokens 被截断（回答可能不完整） */}
               <span
                 className={`badge ${result.finish_reason === "stop" ? "badge-success" : "badge-warning"}`}
                 title={result.finish_reason === "stop" ? "正常结束" : "可能被 max_tokens 截断"}

@@ -12,7 +12,8 @@ import enum
 class DocumentStatus(enum.StrEnum):
     """文档的 RAG 索引状态机：processing → ready / failed。
 
-    StrEnum：成员本身就是小写字符串（str(成员)==成员值），JSON 序列化/比较都自然。
+    StrEnum：成员本身就是小写字符串（str(成员)==成员值），JSON 序列化/比较都自然，
+    语义上等价于 TS 的联合字面量类型 "processing" | "ready" | "failed"。
     """
 
     PROCESSING = "processing"

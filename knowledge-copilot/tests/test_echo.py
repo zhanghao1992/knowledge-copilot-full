@@ -1,3 +1,13 @@
+"""第 2 周：Pydantic 入参校验与统一错误信封的最小回归（用 /echo 教学接口）。
+
+守护的不变量：
+- 请求体类型/长度不合法时 Pydantic 拦在路由外，统一返回 422 + {"error": {...}}，
+  而不是 FastAPI 默认的裸校验格式（前端能稳定走一个错误分支解包）；
+- 多余字段被忽略（extra="ignore"），不会因为前端多传字段就 422；
+- 业务抛 AppError 走统一信封；未预期异常只回笼统 500，绝不泄漏内部堆栈/路径。
+前端类比：Pydantic 相当于后端版 Zod，422 就是 schema 校验失败。
+"""
+
 from fastapi.testclient import TestClient
 
 from app.core.errors import AppError

@@ -1,4 +1,9 @@
-"""切块服务单测（不依赖 FastAPI/数据库）。"""
+"""第 6 周：固定滑窗切块 chunk_text 的纯函数单测（不依赖 FastAPI/数据库）。
+
+守护的不变量：每块不超过 chunk_size、相邻块有 overlap（滑窗）、并集覆盖全文
+不丢头尾、空白文本返回空列表、非法参数（overlap>=chunk_size、负数）直接抛 ValueError
+——切块是入库前第一步，块数/越界一旦悄悄变化，后面检索召回会跟着错。
+"""
 
 import pytest
 

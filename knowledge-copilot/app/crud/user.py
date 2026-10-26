@@ -1,4 +1,8 @@
-"""users 表的数据访问。"""
+"""users 表的数据访问（CRUD 层）。
+
+分层位置：routes/auth.py 不直接写 SQL/ORM，只调这里；本层只负责「怎么存取」，
+不含 HTTP 概念（不感知状态码）。所有函数都只 flush 不 commit——事务由 get_db 统一提交。
+"""
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -13,12 +17,14 @@ class EmailAlreadyRegistered(Exception):
 
 
 async def get(db: AsyncSession, user_id: int) -> models.User | None:
+    """按主键取用户；不存在返回 None（用于从 JWT 里的 sub 还原当前登录用户）。"""
     return (
         await db.execute(select(models.User).where(models.User.id == user_id))
     ).scalar_one_or_none()
 
 
 async def get_by_email(db: AsyncSession, email: str) -> models.User | None:
+    """按邮箱取用户（登录、注册查重用）；不存在返回 None。"""
     return (
         await db.execute(select(models.User).where(models.User.email == email))
     ).scalar_one_or_none()

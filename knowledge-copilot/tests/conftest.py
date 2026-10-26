@@ -31,6 +31,9 @@ from tests.fakes import FakeLLMClient
 
 @pytest.fixture
 def client(tmp_path) -> Iterator[TestClient]:
+    # tmp_path 是 pytest 内置夹具：每个用例独享一个临时目录（用完自动删）。
+    # 前端类比：fixture ≈ Vitest/Jest 的 beforeEach + 一份全新 mock 数据，
+    # 用例之间互不可见、可重复跑，绝不污染开发库（生产是 Postgres，这里换 SQLite）。
     db_path = tmp_path / "test.db"
     engine = create_async_engine(
         f"sqlite+aiosqlite:///{db_path}",
@@ -60,6 +63,9 @@ def client(tmp_path) -> Iterator[TestClient]:
             async with session.begin():
                 yield session
 
+    # dependency_overrides 是 FastAPI 官方的替换机制：路由声明 Depends(get_db)，
+    # 这里把 get_db 这个「依赖」换成连临时库的版本，路由代码一行都不用改。
+    # 前端类比 ≈ MSW 拦截接口换假响应；区别是这里在进程内直接换掉依赖函数，无 HTTP。
     app.dependency_overrides[get_db] = _override_get_db
     # 流式接口落库用的短事务工厂，也指向同一套测试库
     app.dependency_overrides[get_session_factory] = lambda: TestSession

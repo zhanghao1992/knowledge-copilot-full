@@ -1,12 +1,20 @@
+"""路由聚合入口：把各业务模块的子路由器挂到同一个 /api/v1 前缀下。
+
+分层位置：main.py 只 include 这里的总 router；每个业务一个文件（auth/documents/...），
+新增接口时在本文件 include 一次即可，不必改动应用入口。
+"""
+
 from fastapi import APIRouter
+
 from app.api.routes import health, auth, documents, rag, chat, admin, echo
 
+# 所有接口统一版本前缀，类似前端 axios 的 baseURL="/api/v1"
 API_PREFIX = "/api/v1"
 router = APIRouter(prefix=API_PREFIX)
 
-# 父 router 已带 prefix=API_PREFIX（/api/v1），这里不要再传 prefix，
-# 否则路径会变成 /api/v1/api/v1/... 导致 404。
-# 子路由各自的前缀（/auth、/documents 等）在其 APIRouter(prefix=...) 里定义。
+# include_router = 把子模块声明的路径登记到总路由器；chat 模块有两组路由（单轮 + 多轮会话）。
+# 注意：父 router 已带 prefix=/api/v1，include 时不要再传 prefix，否则路径会变成
+# /api/v1/api/v1/... 导致 404；子路由前缀（/auth、/documents 等）在各自模块里定义。
 router.include_router(health.router)
 router.include_router(auth.router)
 router.include_router(documents.router)

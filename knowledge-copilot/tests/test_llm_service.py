@@ -51,6 +51,8 @@ class _FakeChat:
 
 
 class _FakeSDK:
+    # 伪造 openai SDK 的调用链 client.chat.completions.create(...)：
+    # 业务代码只认这个属性路径，塞一个同形状的假对象进去就无需任何真实 HTTP。
     def __init__(self, behavior):
         self.chat = _FakeChat(behavior)
         self.beta = types.SimpleNamespace(
@@ -60,6 +62,8 @@ class _FakeSDK:
 
 def _client_with_behavior(behavior, monkeypatch):
     _FakeCompletions.call_index = 0
+    # 用 __new__ 跳过 __init__：避免真实构造 AsyncOpenAI（要 API key、会建连接池），
+    # 只造一个空壳再把内部 _client 换成假 SDK，专注测「错误分类/重试」这层逻辑。
     client = OpenAILLMClient.__new__(OpenAILLMClient)
     client._client = _FakeSDK(behavior)
     # 重试退避不真的 sleep

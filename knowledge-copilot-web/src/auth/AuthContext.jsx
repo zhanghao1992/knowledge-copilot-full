@@ -24,8 +24,11 @@ import { onUnauthorized, setToken } from "@/api/client";
 
 const TOKEN_STORAGE_KEY = "kc_access_token";
 
+// 默认值 null：在 Provider 外调用 useAuth 时拿到它，据此抛出「必须在 Provider 内使用」
 const AuthContext = createContext(null);
 
+// 单一出口同步两处存储：localStorage（刷新不丢）+ client 模块变量（请求头要用）。
+// 不要只写一处，否则会出现「刷新后掉线」或「UI 已退出但请求还带旧 token」。
 function persistToken(token) {
   if (token) {
     localStorage.setItem(TOKEN_STORAGE_KEY, token);
@@ -36,6 +39,8 @@ function persistToken(token) {
 }
 
 export function AuthProvider({ children }) {
+  // user=null 表示未登录；initializing=true 表示「正在用本地 token 问 /auth/me」，
+  // 期间守卫页先显示 loading，避免已登录用户刷新时被误闪到登录页
   const [user, setUser] = useState(null);
   const [initializing, setInitializing] = useState(true);
 
@@ -51,6 +56,8 @@ export function AuthProvider({ children }) {
       setInitializing(false);
       return;
     }
+    // cancelled 标志：StrictMode 下 effect 会执行两次 / 组件可能提前卸载，
+    // 卸载后再 setUser 会有内存泄漏告警，用它丢弃过期请求的结果
     let cancelled = false;
     setToken(saved);
     authApi
@@ -73,6 +80,8 @@ export function AuthProvider({ children }) {
   // 全局 401（非登录接口）：强制登出
   useEffect(() => onUnauthorized(() => setUser(null)), []);
 
+  // 登录两步走：先拿 token 并持久化/注入 client，再用该 token 拉用户信息。
+  // 第一步成功、第二步失败的极端情况下，下次启动的 /auth/me 校验仍会兜底清理。
   const login = useCallback(async (email, password) => {
     const token = await authApi.login({ email, password });
     persistToken(token.access_token);
@@ -87,11 +96,14 @@ export function AuthProvider({ children }) {
     [login],
   );
 
+  // useMemo 缓存 context value：user 等依赖不变时给后代的是同一个对象引用，
+  // 避免所有消费组件因无关渲染而无谓重渲染。这就是后代 useAuth() 读到的「全局登录态」。
   const value = useMemo(
     () => ({
       user,
       initializing,
       isAuthenticated: user !== null,
+      // 派生状态直接在这算：role 是后端下发的字段，前端只负责展示/路由，真授权仍在后端
       isAdmin: user?.role === "admin",
       login,
       register,

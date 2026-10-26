@@ -20,6 +20,7 @@ import { EmptyState, ErrorState, Loading } from "@/components/StateViews";
 import { Pagination } from "@/components/Pagination";
 import { ConfirmDialog, Modal } from "@/components/Modal";
 
+// 每页条数（前端常量）；作为 limit 传给后端，配合 skip 做偏移量分页
 const PAGE_SIZE = 10;
 
 const STATUS_META = {
@@ -40,6 +41,7 @@ function StatusBadge({ status }) {
 
 export default function DocumentsPage() {
   const { notify } = useToast();
+  // 当前分页偏移量；翻页只改它，下方 effect 自动带着新 skip 重新请求
   const [skip, setSkip] = useState(0);
 
   const [items, setItems] = useState([]);
@@ -48,10 +50,12 @@ export default function DocumentsPage() {
   const [error, setError] = useState(null);
 
   // editor：{ mode: "closed" } | { mode: "create" } | { mode: "edit", doc }
+  // 用一个带 mode 判别字段的对象描述弹窗状态，比多个布尔量更不容易出现「两个弹窗同时开」
   const [editor, setEditor] = useState({ mode: "closed" });
-  const [viewing, setViewing] = useState(null);
-  const [deleting, setDeleting] = useState(null);
+  const [viewing, setViewing] = useState(null);  // 查看弹窗当前文档，null=关
+  const [deleting, setDeleting] = useState(null); // 删除确认框当前文档，null=关
 
+  // 依赖 skip：首次挂载和每次翻页都会重新拉取；返回的分页信封拆成 items/total 两份 state
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -77,14 +81,16 @@ export default function DocumentsPage() {
     }
   }, [loading, items.length, total, skip]);
 
+  // 先把目标文档存到局部变量再关弹窗：避免 await 期间 deleting 被改成 null
   const handleDeleted = async () => {
     if (!deleting) return;
     const target = deleting;
     setDeleting(null);
     try {
+      // 成功才关框并刷新；失败则 toast 报错、弹窗已关但列表不变
       await documentsApi.deleteDocument(target.id);
       notify("文档已删除", "success");
-      await load();
+      await load(); // 删除后立刻重拉；若当前页变空，下面的退页 effect 会自动回退一页
     } catch (err) {
       notify(err instanceof ApiError ? err.message : "删除失败", "error");
     }
@@ -231,6 +237,7 @@ function DocumentEditor({
   onSaved,
 }) {
   const isEdit = doc !== null;
+  // 用编辑目标的当前值初始化表单；组件每次随 key/挂载变化拿到初始值后，输入即受控
   const [title, setTitle] = useState(doc?.title ?? "");
   const [content, setContent] = useState(doc?.content ?? "");
   const [saving, setSaving] = useState(false);
@@ -274,6 +281,7 @@ function DocumentEditor({
         if (err.code === "validation_error" && err.fieldErrors) {
           setFieldErrors(err.fieldErrors);
         } else if (err.code === "document_not_found") {
+          // 后端对越权和真不存在都回 404，错误文案也不泄露该 id 是否属于别人
           setError("文档不存在（可能已被删除，或它不属于当前账号）");
         } else {
           setError(err.message);

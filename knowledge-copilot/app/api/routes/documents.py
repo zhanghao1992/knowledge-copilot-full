@@ -6,9 +6,14 @@
   PATCH  /api/v1/documents/{id}     局部更新（改正文会重新索引）
   DELETE /api/v1/documents/{id}     删除（同时清向量块）       -> 204
 
+路由层只懂 HTTP：收查询参数/请求体、声明鉴权依赖、调 crud 与 ingest_service、
+用 response_model 序列化；SQL 在 crud，切块/embedding 在 service。
 全部接口 Depends(get_current_user)：没带合法 token 一律 401，绕不过。
 属主身份只取自 token（user.id），请求体里塞 owner_id 会被 schema 忽略。
 访问/改删别人的文档一律 404（不返回 403，避免泄露资源存在性）。
+
+前端类比：这组 router 就像 react-router 里一张 /documents 资源路由表，
+{document_id} 是路径参数；Page 信封对应前端列表分页组件的 dataSource+total。
 """
 
 from fastapi import APIRouter, Depends, Query, status
@@ -30,6 +35,12 @@ async def list_documents(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> dict:
+    """GET /api/v1/documents：分页列出「我的」文档，成功 200。
+
+    查询参数 skip/limit（Query 已限范围，越界 422）；需登录否则 401。
+    返回 Page[DocumentOut] 信封：items + total + skip + limit，
+    类似前端列表分页的「当前页数据 + 总条数」。
+    """
     items, total = await crud.document.list_for_user(db, current_user.id, skip, limit)
     return {"items": items, "total": total, "skip": skip, "limit": limit}
 
@@ -44,6 +55,11 @@ async def create_document(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> schemas.DocumentOut:
+    """POST /api/v1/documents：新建文档并同步建索引，成功 201 返回 DocumentOut。
+
+    需登录（401）；请求体非法 422。属主取 current_user.id，
+    因此 A 永远无法把文档挂到 B 名下（不接受 body 自带 owner_id）。
+    """
     # owner_id 用 current_user.id，body 里就算传了也被 extra=ignore 丢掉
     doc = await crud.document.create(
         db, current_user.id, title=body.title, content=body.content
@@ -59,6 +75,11 @@ async def get_document(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> schemas.DocumentOut:
+    """GET /api/v1/documents/{document_id}：查单篇详情，成功 200。
+
+    需登录（401）。文档不存在或不属于当前用户都返 404——
+    故意不返 403：403 等于承认「这个 id 存在但不是你的」，会被枚举。
+    """
     doc = await crud.document.get_for_user(db, document_id, current_user.id)
     if doc is None:
         # 不存在 与 是别人的 对外都表现为 404
@@ -73,6 +94,11 @@ async def patch_document(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> schemas.DocumentOut:
+    """PATCH /api/v1/documents/{document_id}：局部更新，成功 200 返回更新后的文档。
+
+    请求体 DocumentPatch 字段均可选（None 表示不改）。
+    需登录（401）；不存在/越权统一 404；入参非法 422。
+    """
     doc = await crud.document.update_for_user(
         db,
         document_id,
@@ -94,6 +120,11 @@ async def delete_document(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> None:
+    """DELETE /api/v1/documents/{document_id}：删除文档，成功 204 无响应体。
+
+    需登录（401）；不存在或不属于当前用户统一 404。
+    关系行随事务提交，向量索引由 service 单独清理。
+    """
     ok = await crud.document.delete_for_user(db, document_id, current_user.id)
     if not ok:
         raise AppError("document_not_found", "文档不存在", status.HTTP_404_NOT_FOUND)

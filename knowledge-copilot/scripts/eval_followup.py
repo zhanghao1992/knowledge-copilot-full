@@ -35,6 +35,7 @@ TOP_K = 4
 
 
 def load_followups() -> list[dict]:
+    """读黄金问答集，只保留 type=followup（缺上文的追问）case。"""
     cases = [
         json.loads(line)
         for line in (ROOT / "evals/rag_qa.jsonl").read_text(encoding="utf-8").splitlines()
@@ -114,6 +115,7 @@ def hybrid_search(question: str, embedder, store, keyword, *, strict: bool = Fal
 
 
 def first_rank(results, expected_section: str) -> int | None:
+    """正确小节第一次出现在前 TOP_K 个结果里的名次（从 1 起）；没出现返 None。"""
     for i, c in enumerate(results[:TOP_K], start=1):
         if c.section == expected_section:
             return i
@@ -130,6 +132,7 @@ def top_score(results, expected_section: str) -> float | None:
 
 
 async def main() -> int:
+    """对每条追问跑「改写前 vs 改写后」检索，逐条打印名次/RRF 分并汇总 Recall@4。"""
     cases = load_followups()
     if not cases:
         print("黄金问答集里没有 type=followup 的 case")

@@ -9,6 +9,9 @@
 
 import { http } from "./client";
 
+// body: {question, top_k?}；
+// 返回 {answer, hit_count, sources:[{index, doc_id, title, section, chunk_idx,
+// snippet, distance, keyword_score, rrf_score}]}，sources 即答案里 [n] 角标的依据
 export function askRag(body) {
   return http.post("/rag/ask", body);
 }

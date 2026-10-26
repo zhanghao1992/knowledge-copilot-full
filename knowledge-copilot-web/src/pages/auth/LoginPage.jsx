@@ -12,8 +12,10 @@ export default function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  // 取出 RequireAuth 重定时塞进 state.from 的原目标地址，没有则回首页
   const from = location.state?.from ?? "/";
 
+  // 两个受控输入 + submitting（防重复提交/驱动按钮 spinner）+ error（顶部告警）
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -24,10 +26,13 @@ export default function LoginPage() {
     setError(null);
     setSubmitting(true);
     try {
+      // login 内部已完成「拿 token → 拉 /auth/me → 写 Context/localStorage」
       await login(email.trim(), password);
+      // replace：登录后不再希望浏览器后退回到 /login
       navigate(from, { replace: true });
     } catch (err) {
       if (err instanceof ApiError) {
+        // 与后端一致的模糊文案：不区分账号不存在/密码错，防止据此枚举已注册邮箱
         setError(
           err.code === "invalid_credentials" ? "邮箱或密码错误" : err.message,
         );

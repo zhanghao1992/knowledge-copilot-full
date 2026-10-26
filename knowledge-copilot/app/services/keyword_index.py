@@ -95,6 +95,12 @@ class _BM25PlusOkapi(BM25Okapi):
     """
 
     def _calc_idf(self, nd):
+        """重写基类的 IDF 计算（nd 为「词 -> 含该词的文档数 df」）。
+
+        重写只补机制说明，基类原约定保持不变。
+        """
+        # BM25+ IDF：N=语料文档数。直觉：一个词出现在越少文档里（df 小），
+        # 区分度越高、权重越大；「的/了」这类到处都有的词 IDF 趋近 0。
         # 基类约定：靠副作用写 self.idf（不读返回值）
         for term, freq in nd.items():
             self.idf[term] = math.log1p(
@@ -138,6 +144,7 @@ class InMemoryKeywordIndex:
         return len(chunks)
 
     def delete_document(self, doc_id: int) -> None:
+        """从所有 owner 语料中移除该文档的子块，并作废相关索引缓存。"""
         # 文档归属哪个 owner 在删除时并不知道，简单起见全 owner 扫一遍
         for owner_id, rows in list(self._chunks.items()):
             before = len(rows)
@@ -162,10 +169,16 @@ class InMemoryKeywordIndex:
         return None
 
     def _ensure_index(self, owner_id: int):
+        """惰性建索引：语料未变时复用缓存；写操作已把失效 owner 的缓存 pop 掉。
+
+        返回 (BM25 对象, 行快照)。惰性的意义：重启/连续删除不会立刻为每个
+        owner 重算 IDF，只有该 owner 真正发起查询时才付一次分词+建表成本。
+        """
         cached = self._bm25.get(owner_id)
         if cached is not None:
             return cached
         rows = self._chunks.get(owner_id, [])
+        # BM25 的索引 = 每条语料的分词结果 + 各词 IDF/长度统计，纯内存计算
         corpus = [tokenize(r[2]) for r in rows]
         bm25 = _BM25PlusOkapi(corpus) if corpus else None
         cached = (bm25, rows)
@@ -174,6 +187,12 @@ class InMemoryKeywordIndex:
 
     def search(self, *, query: str, owner_id: int, top_k: int = 20,
                min_score: float = 0.0) -> list[KeywordHit]:
+        """对该 owner 的语料跑 BM25 打分，按分降序返回至多 top_k 条 KeywordHit。
+
+        参数：min_score 为绝对分下限（默认 0，只过滤完全无词面重合的块）；
+        更高的自适应门槛由调用方（retrieval/rag_service）按语料规模决定。
+        空查询或空语料返回 []。
+        """
         query = query.strip()
         if not query:
             return []
@@ -182,6 +201,7 @@ class InMemoryKeywordIndex:
             return []
         # 这里只挡 0 分（无任何词面重合）；是否够相关由融合层按语料规模
         # 自适应阈值二次判断（见 retrieval.keyword_floor_for / rag_service）。
+        # get_scores 内部对每条语料汇总「查询词频 × 该词 IDF」并做文档长度归一。
         scores = bm25.get_scores(tokenize(query))
         ranked = sorted(
             ((float(s), r) for s, r in zip(scores, rows, strict=True) if s > min_score),
@@ -214,16 +234,20 @@ class PersistentKeywordIndex(InMemoryKeywordIndex):
         self._load()
 
     def _load(self) -> None:
+        """启动时从 JSON 读回语料（BM25 索引不存，首次查询时按语料重建）。"""
         import os
 
         if not os.path.exists(self._path):
             return
         with open(self._path, encoding="utf-8") as f:
             raw = json.load(f)
+        # JSON 里对象键只能是字符串，owner_id 要转回 int
         for owner_str, rows in raw.items():
             self._chunks[int(owner_str)] = [tuple(r) for r in rows]
 
     def _flush(self) -> None:
+        """把语料原子写入磁盘：先写 .tmp 再 os.replace 改名，进程中途崩溃也
+        不会留下写了一半的 JSON（旧文件要么完整在、要么被完整替换）。"""
         import os
 
         os.makedirs(os.path.dirname(self._path) or ".", exist_ok=True)
@@ -237,11 +261,13 @@ class PersistentKeywordIndex(InMemoryKeywordIndex):
         os.replace(tmp, self._path)  # 原子替换，避免写一半被读到
 
     def upsert_document(self, **kwargs) -> int:
+        """写后立即落盘（参数透传给内存版），返回写入块数。"""
         n = super().upsert_document(**kwargs)
         self._flush()
         return n
 
     def delete_document(self, doc_id: int) -> None:
+        """删除后立即落盘。"""
         super().delete_document(doc_id)
         self._flush()
 
@@ -251,6 +277,7 @@ _index: InMemoryKeywordIndex | None = None
 
 
 def get_keyword_index() -> InMemoryKeywordIndex:
+    """进程级单例（与 get_vector_store 同一模式）；默认用 JSON 落盘版。"""
     global _index
     if _index is None:
         from app.core.config import settings

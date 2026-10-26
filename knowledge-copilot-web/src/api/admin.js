@@ -7,6 +7,7 @@
 
 import { http } from "./client";
 
+// 返回数组（非分页信封）：[{id, name, email, role, document_count}, ...]，按 id 排序
 export function listUsers() {
   return http.get("/admin/users");
 }

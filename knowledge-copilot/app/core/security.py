@@ -14,8 +14,12 @@ from pwdlib.hashers.argon2 import Argon2Hasher
 from app.core.config import settings
 from app.core.errors import AppError
 
+# 进程级复用的哈希器：Argon2id 是 2015 年密码哈希竞赛冠军，自带随机盐和可调
+# 计算成本，暴力破解代价远高于 MD5/SHA 系列；哈希串内含算法与参数，升级算法可并存校验
 pwd_hash = PasswordHash((Argon2Hasher(),))
 
+# HS256 = HMAC + SHA-256，对称签名：签发和校验都用同一个 secret_key，
+# 因此密钥只能存在服务端，绝不能下发到前端（前端只负责存/带 token）
 ALGORITHM = "HS256"
 
 
@@ -34,6 +38,7 @@ def create_access_token(user_id: int) -> str:
     expire = datetime.datetime.now(datetime.UTC) + datetime.timedelta(
         minutes=settings.access_token_expire_minutes
     )
+    # sub（subject，JWT 标准字段）放用户 id；exp 是过期时刻，由库写进 payload
     payload = {"sub": str(user_id), "exp": expire}
     return jwt.encode(payload, settings.secret_key, algorithm=ALGORITHM)
 
@@ -42,11 +47,15 @@ def decode_token(token: str) -> int:
     """校验签名与过期时间，返回 user_id；任何失败一律 401。"""
     try:
         payload = jwt.decode(token, settings.secret_key, algorithms=[ALGORITHM])
+    # 过期和其余 JWT 错误分开：前端可据 token_expired 引导静默刷新/重新登录
     except jwt.ExpiredSignatureError:
+        # from None：抑制异常链，不把底层库异常暴露进响应（内部细节不外泄）
         raise AppError("token_expired", "登录已过期", 401) from None
     except jwt.PyJWTError:
+        # 签名对不上（被篡改/伪造）、格式错误等，一律按无效凭证处理
         raise AppError("invalid_token", "无效凭证", 401) from None
 
+    # 即使签名合法，payload 仍是客户端可读可构造的，sub 类型必须再校验一次
     sub = payload.get("sub")
     try:
         return int(sub)

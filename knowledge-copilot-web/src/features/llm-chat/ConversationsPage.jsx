@@ -15,20 +15,25 @@ import * as chatApi from "@/api/chat";
 import { EmptyState, ErrorState, Loading } from "@/components/StateViews";
 
 export default function ConversationsPage() {
+  // 左栏：会话列表。初值用 null（不是 []）区分「尚未加载」与「加载完但为空」，
+  // 这样首屏能显示 Loading 而不是误显示 EmptyState
   const [conversations, setConversations] = useState(null);
   const [listError, setListError] = useState(null);
   const [activeId, setActiveId] = useState(null);
 
+  // 右栏：当前会话消息、输入草稿、发送中、发送错误
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [sendError, setSendError] = useState(null);
 
+  // useCallback 固定函数引用，才能安全地放进下面 useEffect 的依赖数组
   const loadConversations = useCallback(async () => {
     setListError(null);
     try {
       const page = await chatApi.listConversations({ limit: 50 });
       setConversations(page.items);
+      // 仅在还没选中会话时默认选第一条；函数式更新避免覆盖用户刚点选的 activeId
       setActiveId((prev) => prev ?? page.items[0]?.id ?? null);
     } catch (err) {
       setConversations([]);
@@ -46,15 +51,20 @@ export default function ConversationsPage() {
     }
   }, []);
 
+  // 挂载时拉一次会话列表；void 只是显式忽略返回的 Promise（错误已在函数内处理）
   useEffect(() => {
     void loadConversations();
   }, [loadConversations]);
 
+  // 「跟随选中项加载」：activeId 一变就拉对应消息，等价后端按外键查询该会话的消息行。
+  // 这是 React 派生数据的典型写法——不把消息缓存进点击事件，而是让 effect 响应状态变化。
   useEffect(() => {
     if (activeId !== null) void loadMessages(activeId);
     else setMessages([]);
   }, [activeId, loadMessages]);
 
+  // 新建会话：后端先落一条 conversation 行，前端把它插到列表头并选中；
+  // setActiveId 会触发上面的 effect，但空会话的消息接口返回 []，这里顺手清空右栏
   const createConversation = async () => {
     setSendError(null);
     try {
@@ -69,12 +79,15 @@ export default function ConversationsPage() {
 
   const send = async (e) => {
     e.preventDefault();
+    // 三重守卫：没选会话 / 空内容 / 上一条还没回来，都不发（防重复扣费与乱序）
     if (activeId === null || !draft.trim() || busy) return;
     setBusy(true);
     setSendError(null);
     const text = draft.trim();
-    setDraft("");
+    setDraft(""); // 先清空输入框，体验上立即响应
     // 乐观地先留出 loading 位置；成功后用后端返回的两条落库消息刷新
+    // 补充：这里没有本地插「用户气泡」——等待期间由下方 busy 的「思考中」气泡占位；
+    // 成功后用后端返回的两条已落库消息（带真实 id/role）一次性刷新
     try {
       const reply = await chatApi.postMessage(activeId, { message: text });
       setMessages((prev) => [...prev, reply.user_message, reply.assistant_message]);
@@ -137,6 +150,8 @@ export default function ConversationsPage() {
                 {messages.length === 0 && !busy && (
                   <EmptyState icon="🤖" title="开始第一轮对话" description="在下方输入问题。" />
                 )}
+                {/* key 用后端消息 id：消息顺序/内容变化时 React 据此复用 DOM，
+                    role 同时决定气泡靠右（user）还是靠左（assistant） */}
                 {messages.map((m) => (
                   <div key={m.id} className={`bubble bubble-${m.role}`}>
                     <div className="bubble-role">{m.role === "user" ? "我" : "助手"}</div>
@@ -165,6 +180,7 @@ export default function ConversationsPage() {
                   disabled={busy}
                   onChange={(e) => setDraft(e.target.value)}
                   onKeyDown={(e) => {
+                    // Enter 发送、Shift+Enter 保留默认换行；preventDefault 阻止 Enter 换行
                     if (e.key === "Enter" && !e.shiftKey) {
                       e.preventDefault();
                       void send(e);

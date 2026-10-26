@@ -16,6 +16,7 @@ async def create_conversation(
     user_id: int,
     title: str | None = None,
 ) -> models.Conversation:
+    """新建一个属于 user_id 的空对话（标题缺省「新对话」）。只 flush，事务统一提交。"""
     convo = models.Conversation(user_id=user_id, title=title or "新对话")
     db.add(convo)
     await db.flush()
@@ -25,6 +26,7 @@ async def create_conversation(
 async def list_conversations_for_user(
     db: AsyncSession, user_id: int, skip: int, limit: int
 ) -> tuple[list[models.Conversation], int]:
+    """分页取该用户的对话（按 id 倒序，新的在前），同时返回对话总数用于分页信封。"""
     stmt = (
         select(models.Conversation)
         .where(models.Conversation.user_id == user_id)
@@ -66,6 +68,10 @@ async def add_message(
     prompt_tokens: int | None = None,
     completion_tokens: int | None = None,
 ) -> models.Message:
+    """往会话追加一条消息（role 为 user/assistant/system），可选记录该轮 token 用量。
+
+    prompt/completion tokens 落库是为周 11 的成本看板攒数据；refresh 取回自增 id 与 created_at。
+    """
     msg = models.Message(
         conversation_id=conversation_id,
         role=role,

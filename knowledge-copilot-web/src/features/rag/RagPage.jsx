@@ -21,6 +21,7 @@ const SAMPLE_QUESTIONS = [
 ];
 
 export default function RagPage() {
+  // 与单轮问答页同一套四状态；result 多了 hit_count 与 sources（检索证据）
   const [question, setQuestion] = useState("");
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -36,6 +37,8 @@ export default function RagPage() {
     setError(null);
     setResult(null);
     try {
+      // 一次请求里后端完成「embedding → 混合检索 → 拼 prompt → LLM 生成」整条 RAG 链，
+      // 前端只发问题，不参与检索；owner 过滤完全由后端依据 token 完成
       setResult(await ragApi.askRag({ question: question.trim() }));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "请求失败");

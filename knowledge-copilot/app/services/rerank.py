@@ -15,7 +15,15 @@ from app.services.retrieval import ScoredChunk
 
 
 class Reranker(Protocol):
-    def rerank(self, question: str, candidates: list[ScoredChunk]) -> list[ScoredChunk]: ...
+    """重排器接口契约（≈ TS interface）；可替换成 API 重排服务或假实现。"""
+
+    def rerank(self, question: str, candidates: list[ScoredChunk]) -> list[ScoredChunk]:
+        """对粗召回候选重新打分排序。
+
+        参数：question 为改写后的检索问题；candidates 为融合/门控后的少量候选。
+        返回：按 rerank_score 降序的同批候选（原地写入 rerank_score 字段）。
+        """
+        ...
 
 
 class LocalCrossEncoderReranker:
@@ -23,9 +31,10 @@ class LocalCrossEncoderReranker:
 
     def __init__(self, model_name: str) -> None:
         self.model_name = model_name
-        self._model = None
+        self._model = None  # 惰性加载，理由同 embedding：测试/未启用时不付模型代价
 
     def _get_model(self):
+        """第一次 rerank 时才加载 cross-encoder 权重（也是 CPU 阻塞活，量大时可同样入线程池）。"""
         if self._model is None:
             from sentence_transformers import CrossEncoder
 
@@ -35,12 +44,20 @@ class LocalCrossEncoderReranker:
     def rerank(
         self, question: str, candidates: list[ScoredChunk]
     ) -> list[ScoredChunk]:
+        """cross-encoder 精排：(问题, 子块) 成对送入，按模型相关度分整体重排。
+
+        与双塔的关键区别：这里 query 和候选文本拼进同一次前向计算，注意力
+        可以在两者的每个 token 之间流动，判断更准；但每个候选都要算一次，
+        N 个候选 = N 次推理，所以只对粗召回后的小候选集做，绝不能全库跑。
+        """
         if not candidates:
             return []
         model = self._get_model()
+        # predict 支持批量 pair：[[query, doc1], [query, doc2] ...]
         pairs = [[question, c.text] for c in candidates]
         scores = model.predict(pairs)
         scored = list(zip(candidates, scores, strict=True))
+        # 相关度分越大越靠前（与向量 distance 方向相反，注意别混用排序键）
         scored.sort(key=lambda x: float(x[1]), reverse=True)
         ranked: list[ScoredChunk] = []
         for c, score in scored:

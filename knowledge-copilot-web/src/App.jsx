@@ -31,11 +31,18 @@ import TagsPage from "@/features/llm-chat/TagsPage";
 import RagPage from "@/features/rag/RagPage";
 
 export default function App() {
+  // Provider 嵌套 = 一层层向下提供能力：ToastProvider（全局轻提示）包在最外，
+  // AuthProvider（登录态 Context）在内，BrowserRouter 再提供路由上下文。
+  // 跨栈类比：Context.Provider 类似后端的「依赖注入容器」，后代组件 useXxx()
+  // 取依赖，而不用一层层透传 props。顺序有意义：被依赖的 Provider 要在里层之外。
   return (
     <ToastProvider>
       <AuthProvider>
         <BrowserRouter>
+          {/* Routes 类似后端的路由注册表：URL 命中哪个 path 就渲染哪个 element。
+              与 FastAPI 不同，这是纯前端跳转（不刷新页面、不请求后端）。 */}
           <Routes>
+            {/* 登录/注册是仅有的两个「裸页」，不套 RequireAuth/AppLayout */}
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
 
@@ -59,6 +66,8 @@ export default function App() {
                 </RequireAuth>
               }
             />
+            {/* 受保护页的统一结构：RequireAuth（先登录）> AppLayout（框架）> 页面。
+                管理页在中间再叠一层 RequireAdmin，对应后端「认证 + 角色」两道依赖。 */}
             <Route
               path="/admin/users"
               element={
@@ -122,6 +131,8 @@ export default function App() {
               }
             />
 
+            {/* path="*" 兜底：任何未注册的地址都重定向回首页；
+                replace 表示替换历史记录，浏览器后退不会再回到这个无效地址 */}
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </BrowserRouter>

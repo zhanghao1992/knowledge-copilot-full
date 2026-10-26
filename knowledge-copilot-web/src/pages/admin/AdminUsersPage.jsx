@@ -12,15 +12,18 @@ import { useAuth } from "@/auth/AuthContext";
 export default function AdminUsersPage() {
   const { user } = useAuth();
   const [rows, setRows] = useState([]);
+  // 列表页标准三态：loading 初值 true（首屏直接转圈）/ error 存错误文案 / rows 存数据
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
+  // useCallback + useEffect 的标准列表加载模式：刷新按钮和首次挂载复用同一个 load
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       setRows(await adminApi.listUsers());
     } catch (err) {
+      // 对 403 特判，显式强调「前端拦不住，真正的授权在后端」，避免初学者误以为可绕过
       if (err instanceof ApiError && err.code === "forbidden") {
         setError("403 · 当前账号不是管理员（后端 require_role 拦截，前端无法绕过）");
       } else {
@@ -35,6 +38,8 @@ export default function AdminUsersPage() {
     void load();
   }, [load]);
 
+  // 派生统计直接在渲染期由 rows 现算（reduce/filter），不另开 state——
+  // rows 是唯一数据源，统计不会和列表不一致
   const totalDocs = rows.reduce((sum, r) => sum + r.document_count, 0);
 
   return (
@@ -68,6 +73,7 @@ export default function AdminUsersPage() {
       </div>
 
       <div className="card">
+        {/* 四分支条件渲染：加载 → 错误 → 空 → 数据，顺序即优先级 */}
         {loading ? (
           <Loading />
         ) : error ? (

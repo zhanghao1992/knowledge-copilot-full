@@ -28,11 +28,13 @@ def promote_to_admin(db_path: str, email: str) -> None:
 def test_normal_user_forbidden(client):
     headers = auth_header(client, email="u@x.com")
     r = client.get("/api/v1/admin/users", headers=headers)
+    # 已登录但权限不足 → 403（系统知道你是谁，只是不让进）
     assert r.status_code == 403
     assert r.json()["error"]["code"] == "forbidden"
 
 
 def test_anonymous_forbidden(client):
+    # 没带 token、身份未知 → 401（先去登录）；401/403 混用会让前端鉴权分支写错
     assert client.get("/api/v1/admin/users").status_code == 401
 
 

@@ -6,6 +6,8 @@
 import { NavLink, useNavigate } from "react-router-dom";
 import { useAuth } from "@/auth/AuthContext";
 
+// 导航配置即数据：end:true 表示「路径完全相等才高亮」，给 "/" 这类前缀会匹配一切的
+// 首页路由使用（react-router 的 NavLink 规则，等价后端路由的精确匹配 vs 前缀匹配）
 const NAV_ITEMS = [
   { to: "/", label: "总览", icon: "🏠", end: true },
   { to: "/documents", label: "我的文档", icon: "📄" },
@@ -22,7 +24,8 @@ export function AppLayout({ children }) {
   const navigate = useNavigate();
 
   const handleLogout = () => {
-    logout();
+    logout(); // 清 Context 里的 user + localStorage 与 client 里的 token
+    // replace 用登录页替换当前历史，避免退出后按「后退」又回到受保护页（仍会被守卫拦）
     navigate("/login", { replace: true });
   };
 
@@ -38,7 +41,10 @@ export function AppLayout({ children }) {
         </div>
 
         <nav className="app-nav">
+          {/* 先按角色过滤再渲染；隐藏入口只是 UX，真正的授权边界在后端 require_role */}
           {NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin).map((item) => (
+            // NavLink 自动给当前匹配项加 active；这里用 render-prop 形式的 className
+            // 拿到 isActive，拼出 BEM 风格的 "app-nav-item active"
             <NavLink
               key={item.to}
               to={item.to}

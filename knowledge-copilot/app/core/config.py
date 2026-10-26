@@ -1,4 +1,10 @@
-"""应用配置：全部从环境变量 / .env 读取（对应 NestJS 的 ConfigModule）。"""
+"""应用配置：全部从环境变量 / .env 读取（对应 NestJS 的 ConfigModule）。
+
+前端类比：类似 Vite 的 import.meta.env——代码只声明「需要哪些配置、默认值是什么」，
+具体值由运行环境注入；区别是服务端环境变量不会打包进任何产物，密钥可以安全放这里，
+而前端 env 会进 bundle，只能放非密的公开配置。
+分层位置：core 横切件，全项目通过 `from app.core.config import settings` 读同一个单例。
+"""
 
 from dotenv import load_dotenv
 from pydantic import model_validator
@@ -12,13 +18,19 @@ load_dotenv()
 
 
 class Settings(BaseSettings):
+    """类型化配置：声明字段即自动从 APP_ 前缀的环境变量/.env 读取并转换类型。
+
+    env_file：额外读项目根的 .env；env_prefix：database_url 字段对应 APP_DATABASE_URL；
+    extra="ignore"：.env 里多出的变量（如 HF_ENDPOINT）不报错、只忽略。
+    """
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_prefix="APP_",
         extra="ignore",
     )
 
-    # 运行环境
+    # 运行环境（dev / prod 等）；prod 会触发本类末尾的 fail-fast 校验
     environment: str = "dev"
 
     # CORS 允许的前端来源（生产环境通过 .env 精确指定真实域名，不要用 ["*"] 配凭证）
@@ -81,4 +93,5 @@ class Settings(BaseSettings):
         return self
 
 
+# 模块级单例：import 时一次性读环境并完成校验，之后全项目共享这一个对象
 settings = Settings()

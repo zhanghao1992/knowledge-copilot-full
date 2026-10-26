@@ -81,6 +81,7 @@ async def update_for_user(
 
 
 async def delete_for_user(db: AsyncSession, doc_id: int, owner_id: int) -> bool:
+    """删除文档，返回是否删到。属主不匹配/不存在都返回 False（路由映射成 404）。"""
     doc = await get_for_user(db, doc_id, owner_id)
     if doc is None:
         return False

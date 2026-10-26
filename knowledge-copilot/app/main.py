@@ -1,4 +1,10 @@
-"""FastAPI 应用入口。
+"""FastAPI 应用入口：组装整个后端的地方（最顶层）。
+
+这里只做「装配」：创建 app、挂中间件、注册异常处理器、include 总路由，
+本身不写业务逻辑。请求流向：中间件 → /api/v1 路由（routes 层）→ services/crud → db。
+
+前端类比：相当于前端的 main.tsx + 全局 providers（RouterProvider、拦截器、ErrorBoundary），
+应用启动时把各层接在一起；app 这个 ASGI 对象等价于「整个后端应用实例」，交给 uvicorn 运行。
 
 启动：uv run uvicorn app.main:app --port 8001 --reload
 文档：启动后访问 http://127.0.0.1:8001/docs
@@ -24,6 +30,11 @@ logger = logging.getLogger("uvicorn.error")
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
+    """应用生命周期钩子：yield 之前是启动逻辑，yield 之后是关闭逻辑。
+
+    类似前端组件的 useEffect(() => { ...; return () => 清理 }, [])，
+    但粒度是整个应用：进程启动执行一次、进程退出时清理一次。
+    """
     # 启动：engine 是全局连接池，在此之前创建即可（首次连接惰性建立）
     logger.info("knowledge-copilot starting (env=%s)", settings.environment)
     yield
@@ -53,6 +64,7 @@ app.add_middleware(
 
 
 def _error_envelope(code: str, message: str, details: object = None) -> dict:
+    """构造统一错误响应体；details 可选（如字段级校验明细），没有就不下发。"""
     body: dict = {"error": {"code": code, "message": message}}
     if details is not None:
         body["error"]["details"] = details
@@ -101,4 +113,5 @@ app.include_router(api_router)
 
 @app.get("/", tags=["meta"])
 async def root() -> dict[str, str]:
+    """根路径：返回服务名与交互式文档地址，方便浏览器打开确认服务活着。"""
     return {"name": "knowledge-copilot", "docs": "/docs"}

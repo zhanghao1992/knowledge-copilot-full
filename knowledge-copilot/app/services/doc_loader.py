@@ -13,11 +13,20 @@ from pathlib import Path
 
 
 class UnsupportedFormat(ValueError):
-    """上传了本项目暂不支持解析的文件格式。"""
+    """上传了本项目暂不支持解析的文件格式。
+
+    继承 ValueError：属于「输入不合法」一类，路由层可映射成 4xx 而非 500。
+    """
 
 
 def extract_text(path: str | Path) -> str:
-    """按扩展名分发到对应解析器，返回抽出的文本。"""
+    """按扩展名分发到对应解析器，返回抽出的文本。
+
+    参数：path 为已落盘的上传文件路径。返回：纯文本 / Markdown 字符串，
+    交给 chunking.structure_text 切块。
+    异常：扩展名不在支持列表时抛 UnsupportedFormat（明确失败，绝不把
+    PDF/docx 这类二进制按文本硬读，否则索引里会灌进一堆乱码）。
+    """
     suffix = Path(path).suffix.lower()
     if suffix in {".md", ".markdown", ".txt"}:
         return _read_text(path)
@@ -29,11 +38,17 @@ def extract_text(path: str | Path) -> str:
 
 
 def _read_text(path: str | Path) -> str:
+    """读取 .md/.txt；按 UTF-8 解码。"""
     # errors="replace"：个别坏字节不该让整篇文档索引失败
     return Path(path).read_text(encoding="utf-8", errors="replace")
 
 
 def _read_pdf(path: str | Path) -> str:
+    """用 pymupdf 逐页抽取 PDF 文本层，拼成 Markdown（每页一个二级标题）。
+
+    注意只能处理「文字版 PDF」；扫描件里的文字是图片，抽出来是空，
+    需要 OCR（第 10 周以后再碰）。
+    """
     import pymupdf  # 旧版 import 名 fitz 已弃用
 
     parts: list[str] = []
@@ -47,6 +62,11 @@ def _read_pdf(path: str | Path) -> str:
 
 
 def _read_docx(path: str | Path) -> str:
+    """解析 .docx：按段落抽文本，把 Word 标题样式转成 Markdown 标题。
+
+    转成 #/## 后，后续 chunking.parse_markdown 才能识别章节边界、
+    产出正确的父子块与溯源路径。
+    """
     import docx
 
     document = docx.Document(str(path))

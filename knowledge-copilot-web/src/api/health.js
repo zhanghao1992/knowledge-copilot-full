@@ -6,6 +6,7 @@
 
 import { http } from "./client";
 
+// 无需鉴权，返回 {status:"ok", environment, request_id}
 export function health() {
   return http.get("/health");
 }

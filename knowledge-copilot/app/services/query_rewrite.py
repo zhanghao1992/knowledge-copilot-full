@@ -8,6 +8,10 @@
 - 没有历史（第一轮提问）直接跳过，不调模型；
 - 改写失败必须静默回退原问题——检索质量优化不能把主链路搞挂；
 - 是否值得常开，用第 7 周的 eval 数字说话（追问类问题的召回是否提升）。
+
+延伸概念 HyDE（本项目未实现）：另一条改写思路是让模型先「假装回答」问题，
+再用这段假设答案去做向量检索——答案与真实文档的表述往往比短问题更接近，
+能提高语义召回；代价同样是多一次 LLM 调用，且幻觉答案可能带偏检索。
 """
 
 from typing import Protocol
@@ -24,7 +28,9 @@ class ChatLLM(Protocol):
         *,
         temperature: float = 0.3,
         max_tokens: int | None = None,
-    ) -> ChatResult: ...
+    ) -> ChatResult:
+        """发送一次普通聊天补全；改写器只要求这一个能力。"""
+        ...
 
 
 REWRITE_SYSTEM = (
@@ -40,13 +46,20 @@ MAX_HISTORY_MESSAGES = 6
 
 
 class LLMRewriter:
+    """基于 LLM 的查询改写器；依赖通过构造函数注入（便于测试传 Fake）。"""
+
     def __init__(self, llm: ChatLLM) -> None:
         self._llm = llm
 
     async def rewrite(
         self, question: str, history: list[dict[str, str]] | None
     ) -> str:
-        """有历史时改写追问；无历史/失败时原样返回 question。"""
+        """有历史时改写追问；无历史/失败时原样返回 question。
+
+        参数：question 是用户本轮原话；history 是 OpenAI 消息格式的近期对话。
+        返回：自包含的检索问题；三种不改动原问题的情况——没有历史、
+        模型调用抛异常（静默降级）、模型返回空串。
+        """
         if not history:
             return question
         messages = [

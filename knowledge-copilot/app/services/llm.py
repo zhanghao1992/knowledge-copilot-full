@@ -53,21 +53,34 @@ def estimate_tokens(text: str) -> int:
 
 @dataclass(frozen=True)
 class ChatResult:
-    """一次非流式对话的结构化结果。"""
+    """一次非流式对话的结构化结果。
+
+    前端可类比为一次 fetch /chat 后后端解包出的响应 DTO；frozen 类似
+    TypeScript 里给类型加 readonly，结果对象构造后不可再改。
+    """
 
     content: str
+    # 结束原因：stop=模型自然说完；length=撞到 max_tokens 被截断
+    # （前端看到 length 应意识到回答可能不完整，可提示用户或调大上限）
     finish_reason: str
-    prompt_tokens: int
-    completion_tokens: int
-    model: str
+    prompt_tokens: int  # 输入侧 token（含 system + 全部历史消息），按价计费的一半
+    completion_tokens: int  # 输出侧 token，通常单价更高
+    model: str  # 实际服务端模型名（兼容端点可能把别名映射到具体版本）
 
     @property
     def total_tokens(self) -> int:
+        """本次请求的总 token；成本 = 输入/输出分别乘各自单价后求和。"""
         return self.prompt_tokens + self.completion_tokens
 
 
 class LLMClient(Protocol):
-    """路由依赖的客户端形状。OpenAIClient 和测试的 FakeLLMClient 都满足它。"""
+    """路由依赖的客户端形状。OpenAIClient 和测试的 FakeLLMClient 都满足它。
+
+    Protocol 相当于 TypeScript 的 interface：只声明「要有哪些方法、什么签名」，
+    不写实现。真实实现与测试替身只要方法形状对得上就自动算「实现了该接口」
+    （结构化子类型，鸭子类型的静态版），业务代码依赖抽象而非具体类，
+    测试即可零网络替换。
+    """
 
     async def chat(
         self,
@@ -75,7 +88,14 @@ class LLMClient(Protocol):
         *,
         temperature: float = 0.3,
         max_tokens: int | None = None,
-    ) -> ChatResult: ...
+    ) -> ChatResult:
+        """一次性返回完整回答。
+
+        参数：messages 为 OpenAI 消息格式 [{role, content}...]（role ∈
+        system/user/assistant）；temperature 越高越发散，事实问答要调低；
+        max_tokens 限制回答长度（触发时 finish_reason="length"）。
+        """
+        ...
 
     def stream_chat(
         self,
@@ -83,9 +103,13 @@ class LLMClient(Protocol):
         *,
         temperature: float = 0.3,
         max_tokens: int | None = None,
-    ) -> AsyncIterator[str]: ...
+    ) -> AsyncIterator[str]:
+        """逐块产出回答文本（SSE 打字机效果用）；每个 yield 是一个增量片段。"""
+        ...
 
-    async def structured(self, content: str, schema: type[BaseModel]) -> BaseModel: ...
+    async def structured(self, content: str, schema: type[BaseModel]) -> BaseModel:
+        """让模型输出符合 Pydantic schema 的结构化对象（如自动生成的标题/摘要）。"""
+        ...
 
 
 def _retry_delay(attempt: int) -> float:
@@ -139,6 +163,11 @@ class OpenAILLMClient:
         temperature: float = 0.3,
         max_tokens: int | None = None,
     ) -> ChatResult:
+        """真实非流式调用；对限流/服务端错误/超时做有限次指数退避重试。
+
+        异常：不可重试错误（400/401 等）经 _map_openai_error 翻译成立即抛出的
+        AppError；可重试错误重试用尽后同样翻译成 AppError，路由层只认它。
+        """
         kwargs: dict[str, Any] = {
             "model": settings.llm_model,
             "messages": messages,
@@ -176,6 +205,13 @@ class OpenAILLMClient:
         temperature: float = 0.3,
         max_tokens: int | None = None,
     ) -> AsyncIterator[str]:
+        """异步生成器：逐块 yield 增量文本，供 SSE 直接转发给前端。
+
+        与非流式最大的不同是错误处理时机：生成器开始迭代时 HTTP 响应头
+        （200 + text/event-stream）已经发给浏览器，此时再抛异常无法改成 500。
+        因此这里不吞异常、不改状态码，由路由的生成器捕获后以 event: error
+        事件下发，前端在事件流里区分 delta / error。
+        """
         # 流式的错误只能进事件流（HTTP 头已 200 发出），因此这里不吞异常、不改状态码，
         # 由路由的生成器捕获后以 event: error 下发。
         kwargs: dict[str, Any] = {

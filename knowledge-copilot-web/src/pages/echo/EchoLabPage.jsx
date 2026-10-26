@@ -9,11 +9,14 @@ import * as healthApi from "@/api/health";
 import { ApiError } from "@/api/client";
 
 export default function EchoLabPage() {
+  // 三个教学接口各存一份结果；共用一个 error 顶部告警
   const [message, setMessage] = useState("你好，全栈");
   const [times, setTimes] = useState(3);
   const [result, setResult] = useState(null);
   const [hello, setHello] = useState(null);
   const [health, setHealth] = useState(null);
+  // busy 不是布尔而是字符串：null=空闲，"echo"/"hello"/"health" 标记当前是哪个请求在跑，
+  // 据此禁用全部按钮并只在对应按钮上转 spinner
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState(null);
 
@@ -25,6 +28,7 @@ export default function EchoLabPage() {
       setResult(await echoApi.echo({ message, times }));
     } catch (err) {
       setResult(null);
+      // 422：把 client.js 解析好的 {字段: 信息} 拼成一句话展示，直观对照后端 Pydantic 报错
       if (err instanceof ApiError && err.code === "validation_error" && err.fieldErrors) {
         setError(`参数校验失败：${Object.entries(err.fieldErrors).map(([k, v]) => `${k} ${v}`).join("；")}`);
       } else if (err instanceof ApiError) {

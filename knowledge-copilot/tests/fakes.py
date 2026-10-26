@@ -1,5 +1,11 @@
 """测试用的假 LLM 客户端：满足 services.llm.LLMClient 协议，不打真实网络。
 
+替身原理（前端可类比 MSW/接口 mock）：业务代码依赖的是 LLMClient 这个「形状」
+（Protocol，鸭子类型——有 chat/stream_chat/structured 即可，不要求真的继承）。
+conftest 用 dependency_overrides 把 get_llm_client 换成返回本类，路由拿到的就是
+假对象，全程零网络。好处：① 确定性——同输入永远同输出，断言不会因模型抖动而 flaky；
+② 零成本、离线可跑；③ 能精确构造「限流/鉴权失败」等真实 API 难以稳定复现的场景。
+
 - 多轮默认按规则回：问到「我叫什么」就从历史里找名字，否则返回固定回答；
 - 可注入固定回答、结构化对象或要抛的异常；
 - fail_times：前 N 次调用抛 error（之后成功），用于测重试；

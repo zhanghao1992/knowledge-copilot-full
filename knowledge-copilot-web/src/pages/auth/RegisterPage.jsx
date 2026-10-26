@@ -17,7 +17,9 @@ export default function RegisterPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState(null); // 表单级错误（如邮箱已注册），显示在顶部
+  // 字段级错误：键为字段名（name/email/password），由 ApiError.fieldErrors 从 422 转换而来，
+  // 在对应输入框下方单独红字提示
   const [fieldErrors, setFieldErrors] = useState({});
 
   const handleSubmit = async (e) => {
@@ -31,8 +33,10 @@ export default function RegisterPage() {
     } catch (err) {
       if (err instanceof ApiError) {
         if (err.code === "email_registered") {
+          // 409：邮箱唯一约束冲突，属于整表单级错误，放顶部
           setError("该邮箱已注册，直接登录即可");
         } else if (err.code === "validation_error" && err.fieldErrors) {
+          // 422：client.js 已把 FastAPI 的 detail[].loc 解析成 {字段: 信息}，直接按字段回显
           setFieldErrors(err.fieldErrors);
         } else {
           setError(err.message);
@@ -47,6 +51,8 @@ export default function RegisterPage() {
 
   return (
     <div className="auth-page">
+      {/* noValidate 关闭浏览器内置校验气泡：错误提示统一走后端 422 + 我们自己的红字样式，
+          避免同一字段出现两套提示 */}
       <form className="auth-card card" onSubmit={handleSubmit} noValidate>
         <div className="auth-brand">
           <span className="app-brand-mark">知</span>

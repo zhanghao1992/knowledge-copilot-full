@@ -14,15 +14,20 @@
 
 import { http } from "./client";
 
+// body: {message, temperature?}；返回 {answer, model, finish_reason,
+// prompt_tokens, completion_tokens, estimated_prompt_tokens}
 export function chatOnce(body) {
   return http.post("/chat", body);
 }
 
+// body: {content}；返回经 Pydantic 校验的 {summary, tags:[...], category}
 export function extractTags(body) {
   return http.post("/chat/tags", body);
 }
 
+// params: {skip?, limit?}；返回分页信封 {items:[ConversationOut], total, skip, limit}
 export function listConversations(params = {}) {
+  // URLSearchParams 负责把 skip/limit 安全拼进 query string（自动编码特殊字符）
   const search = new URLSearchParams();
   if (params.skip !== undefined) search.set("skip", String(params.skip));
   if (params.limit !== undefined) search.set("limit", String(params.limit));
@@ -30,14 +35,18 @@ export function listConversations(params = {}) {
   return http.get(`/conversations${qs ? `?${qs}` : ""}`);
 }
 
+// body 可空 {}，title 由后端用首条消息生成；201 返回 ConversationOut
 export function createConversation(body = {}) {
   return http.post("/conversations", body);
 }
 
+// 返回该会话全部消息的数组 [{id, role:"user"|"assistant", content}, ...]，按时间正序
 export function listMessages(conversationId) {
   return http.get(`/conversations/${conversationId}/messages`);
 }
 
+// body: {message, temperature?}；后端落库「用户问 + 助手答」两条，
+// 并在一个响应里一起返回 {user_message, assistant_message}，省掉一次重新拉取
 export function postMessage(conversationId, body) {
   return http.post(
     `/conversations/${conversationId}/messages`,

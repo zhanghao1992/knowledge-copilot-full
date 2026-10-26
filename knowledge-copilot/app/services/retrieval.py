@@ -32,13 +32,21 @@ def _kw_min_score() -> float:
 
 
 def filter_vector_hits(hits, *, max_distance: float | None = None):
-    """向量路相关性门槛：距离越小越像，超过上限丢弃（保持原顺序）。"""
+    """向量路相关性门槛：距离越小越像，超过上限丢弃（保持原顺序）。
+
+    max_distance 为 None 时读配置 APP_VECTOR_MAX_DISTANCE。提前滤掉「勉强
+    有点像」的噪声，避免它们凭排名白拿 RRF 基础分。
+    """
     limit = _vec_max_distance() if max_distance is None else max_distance
     return [h for h in hits if h.distance <= limit]
 
 
 def filter_keyword_hits(hits, *, min_score: float | None = None):
-    """BM25 路相关性门槛：分数越大越相关，低于下限丢弃（保持原顺序）。"""
+    """BM25 路相关性门槛：分数越大越相关，低于下限丢弃（保持原顺序）。
+
+    min_score 为 None 时读配置；线上传入的通常是 adaptive_min_score
+    算出的自适应下限（小语料放宽、大语料收紧）。
+    """
     floor = _kw_min_score() if min_score is None else min_score
     return [h for h in hits if h.score >= floor]
 

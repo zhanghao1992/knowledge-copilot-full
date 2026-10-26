@@ -1,5 +1,6 @@
 /* ---------- 应用框架：侧栏 + 顶栏 ---------- */
 
+/* 经典后台两栏：flex 横向布局，侧栏固定宽、右侧 flex:1 吃掉剩余宽度 */
 .app-shell {
   display: flex;
   min-height: 100vh;
@@ -12,6 +13,7 @@
   flex-direction: column;
   background: #111827;
   color: #d1d5db;
+  /* sticky + 100vh：侧栏自身不随页面滚动，右侧内容再长它也始终占满视口 */
   position: sticky;
   top: 0;
   height: 100vh;
@@ -247,6 +249,7 @@
 
 /* ---------- 模态框 ---------- */
 
+/* fixed 铺满视口 + flex 居中，是不依赖 Portal 也能做遮罩居中的标准写法 */
 .modal-overlay {
   position: fixed;
   inset: 0;
@@ -499,7 +502,7 @@
   margin-top: 10px;
 }
 
-/* 多轮会话：左列表 + 右消息区 */
+/* 多轮会话：左列表 + 右消息区。grid 两列固定 260px 与 1fr，窄屏在媒体查询里折成单列 */
 .convo-layout {
   display: grid;
   grid-template-columns: 260px 1fr;

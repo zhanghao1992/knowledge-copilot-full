@@ -24,11 +24,18 @@ def fit_context(
     question: str,
     max_tokens: int,
 ) -> list[ScoredChunk]:
-    """把已按相关度降序排列的父块裁进 max_tokens 预算，尽量少丢信息。"""
+    """把已按相关度降序排列的父块裁进 max_tokens 预算，尽量少丢信息。
+
+    参数：chunks 必须已按相关度从高到低排好（RRF/重排后的顺序）；question
+    供句级压缩时判断哪句更关键；max_tokens 为片段总预算（不含系统指令）。
+    返回：新的 ScoredChunk 列表（父块被压缩时用 dataclasses.replace 复制，
+    不修改原对象）；第 1 块保证保留，绝不返回空上下文。
+    """
     if not chunks:
         return []
 
     def total(cs: list[ScoredChunk]) -> int:
+        """估算当前候选块集合按「父块原文」计的总 token 数。"""
         return sum(estimate_tokens(c.parent_text or c.text) for c in cs)
 
     # 第一阶段：从最不相关的块开始整块丢弃，但始终保留第 1 块
@@ -45,6 +52,8 @@ def fit_context(
         text = c.parent_text or c.text
         sentences = _split_sentences(text)
         # 含问题关键词的句子排前面，贪心加入直到预算用完
+        # 排序键是 (不含关键词, 空句)：False(0) 排在 True(1) 前，
+        # 即含关键词的句子优先；空句在切句时已过滤，第二个键只作防御。
         scored = sorted(
             sentences,
             key=lambda s: (not any(k in s for k in keywords), len(s) == 0),
@@ -59,7 +68,9 @@ def fit_context(
         # 恢复原文顺序阅读（按句子在原文中的位置）
         order = {s: i for i, s in enumerate(sentences)}
         picked.sort(key=lambda s: order.get(s, 0))
+        # 兜底：所有句子都超预算或无匹配时，至少保留第一句的前缀，不给模型空上下文
         new_text = "".join(picked) or sentences[0][: max_tokens * 2]
+        # replace：frozen dataclass 不能直接改字段，复制一个只换 parent_text 的新对象
         compressed.append(replace(c, parent_text=new_text))
     return compressed
 
@@ -79,7 +90,11 @@ def _keywords(question: str) -> list[str]:
 
 
 def _split_sentences(text: str) -> list[str]:
-    """按中文/英文句读切句，保留标点；过短的并入相邻句。"""
+    """按中文/英文句读切句，保留标点；过短的并入相邻句。
+
+    正则用了零宽后行断言 (?<=...)：在标点「之后」切开，但标点本身留在
+    前一句里，不会被 re.split 吃掉。
+    """
     import re
 
     parts = re.split(r"(?<=[。！？!?；;\n])", text)
@@ -87,5 +102,9 @@ def _split_sentences(text: str) -> list[str]:
 
 
 def budget_for_window(model_window_tokens: int) -> int:
-    """系统指令/问题/回答预留后的「检索片段可用预算」。"""
+    """系统指令/问题/回答预留后的「检索片段可用预算」。
+
+    取窗口的 70% 再减预留量，并保留下限 256：防止片段挤爆上下文导致
+    请求超窗（context length exceeded）报错，或把回答空间压到 0。
+    """
     return max(256, int(model_window_tokens * 0.7) - _RESERVED_TOKENS)

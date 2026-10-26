@@ -22,16 +22,25 @@ from app.services.vector_store import get_vector_store
 
 
 async def ingest_document(db: AsyncSession, doc: Document) -> int:
-    """对一个已 flush（有 id）的文档执行结构化切块 + 双写索引。返回子块数。"""
+    """对一个已 flush（有 id）的文档执行结构化切块 + 双写索引。返回子块数。
+
+    参数：db 为请求级异步会话；doc 必须已 flush（拿到主键 id），因为
+    向量库与 BM25 都用 doc_id 关联关系库行。异常会向上抛，由调用方
+    回滚关系库状态；两侧存储的 upsert 都是「先删后插」幂等的，可安全重试。
+    """
+    # 先置 PROCESSING 并 flush：前端列表能看到「处理中」，也为先落状态再干活
     doc.status = DocumentStatus.PROCESSING
     await db.flush()
 
+    # RAG 离线段流水线（可类比前端 compose：每阶段的输出喂给下一阶段）：
+    # 原文 -> structure_text(父子切块) -> aembed_texts(向量化) -> 双写两个索引
     chunks = structure_text(doc.content)
     texts = [c.text for c in chunks]
     embedder = get_embedding_client()
     store = get_vector_store()
     keyword = get_keyword_index()
 
+    # 空文档不调模型（LocalBGE 对空列表也短路，这里省一次事件循环调度）
     embeddings = await embedder.aembed_texts(texts) if texts else []
 
     # 溯源元数据：向量库存标量（section_path 序列化为分隔字符串）

@@ -1,10 +1,16 @@
-"""数据契约（Pydantic 模型）。
+"""数据契约（Pydantic 模型）：API 边界上的「形状 + 校验」定义。
 
 - HTTP 入口：FastAPI 用这些模型做运行时校验（非法入参自动 422）。
 - 第 5 周起同样的机制还会用来约束 LLM 的结构化输出。
 
+前端类比：相当于用 Zod 写的 z.object({...}) 运行时校验 schema——TypeScript
+interface 只在编译期给人看，Pydantic/Zod 会在运行时真的校验请求数据，并顺带生成
+/api/docs 的接口文档。命名约定：XxxIn 是请求体，XxxOut 是响应体，二者分开定义，
+避免把内部字段（如 hashed_password）意外序列化给前端。
+
 分层：routes 只碰这些 schema 和 HTTP；业务规则在 crud/services；
-数据在数据库（第 4 周起）。
+数据在数据库（第 4 周起）。schema 描述「接口收发什么」，ORM 模型描述「表里存什么」，
+两套模型刻意分开（类比前端 DTO 与后端实体不共用一个类型）。
 """
 
 from typing import Generic, Literal, TypeVar
@@ -15,6 +21,8 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 
 class EchoIn(BaseModel):
+    """第 1 周 echo 接口的请求体。"""
+
     # extra="ignore"：多传字段直接忽略
     model_config = ConfigDict(extra="ignore")
 
@@ -23,11 +31,15 @@ class EchoIn(BaseModel):
 
 
 class EchoOut(BaseModel):
+    """echo 接口响应：重复后的文本 + 用于链路追踪的请求 id。"""
+
     reply: str
     request_id: str
 
 
 class HelloOut(BaseModel):
+    """hello 接口响应（最小连通性验证用）。"""
+
     say: str
     request_id: str
 
@@ -36,14 +48,19 @@ class HelloOut(BaseModel):
 
 
 class RegisterIn(BaseModel):
+    """注册请求体：密码在这里只做长度校验，哈希在服务层完成。"""
+
     model_config = ConfigDict(extra="ignore")
 
+    # EmailStr 依赖邮箱校验库，格式非法直接 422
     email: EmailStr
     password: str = Field(min_length=8, max_length=128, description="至少 8 位")
     name: str = Field(min_length=1, max_length=100)
 
 
 class LoginIn(BaseModel):
+    """登录请求体。"""
+
     model_config = ConfigDict(extra="ignore")
 
     email: EmailStr
@@ -51,13 +68,17 @@ class LoginIn(BaseModel):
 
 
 class TokenOut(BaseModel):
+    """登录/注册成功后下发的 JWT 响应；前端按 OAuth2 惯例放到 Authorization 头。"""
+
     access_token: str
     token_type: str = "bearer"
     expires_in: int = Field(description="有效期（秒）")
 
 
 class UserOut(BaseModel):
-    # from_attributes：允许从 ORM 模型实例直接序列化
+    """对外暴露的用户信息：刻意不含 hashed_password，防止凭证随响应外泄。"""
+
+    # from_attributes：允许从 ORM 模型实例直接序列化（自动读同名属性，不必手工拼 dict）
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -88,6 +109,8 @@ class DocumentPatch(BaseModel):
 
 
 class DocumentOut(BaseModel):
+    """文档响应体：owner_id 由服务端填充后回显，入参里永远不接受它。"""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -95,6 +118,7 @@ class DocumentOut(BaseModel):
     content: str
     owner_id: int
     # 第 6 周：RAG 索引状态（processing/ready/failed）
+    # Literal 在响应侧再约束一次取值，非法状态无法被序列化出去
     status: Literal["processing", "ready", "failed"]
 
 
@@ -107,10 +131,13 @@ class ChatIn(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     message: str = Field(min_length=1, max_length=8000, description="本轮提问")
+    # None 表示用服务端默认温度；范围 0~2 与 OpenAI 兼容接口一致
     temperature: float | None = Field(default=None, ge=0, le=2)
 
 
 class ChatOut(BaseModel):
+    """单轮对话响应：回答文本 + 模型自报的结束原因与真实 token 用量。"""
+
     answer: str
     model: str
     finish_reason: str
@@ -121,12 +148,16 @@ class ChatOut(BaseModel):
 
 
 class ConversationCreateIn(BaseModel):
+    """创建会话入参：标题可省略，服务层会用首条消息自动生成。"""
+
     model_config = ConfigDict(extra="ignore")
 
     title: str | None = Field(default=None, min_length=1, max_length=200)
 
 
 class ConversationOut(BaseModel):
+    """会话列表/详情项；user_id 由服务端按 JWT 决定，不从请求体取。"""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -144,6 +175,8 @@ class ConversationMessageIn(BaseModel):
 
 
 class MessageOut(BaseModel):
+    """入库后的一条消息（用户或助手），用量字段对用户消息为 None。"""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -183,11 +216,16 @@ class DocumentTags(BaseModel):
 
 
 class ChatMessage(BaseModel):
+    """发给 RAG 接口的历史消息项（只允许 user/assistant，system 提示词由服务端注入）。"""
+
+    # 正则约束角色取值，非法值在入口直接 422
     role: str = Field(pattern="^(user|assistant)$")
     content: str = Field(min_length=1, max_length=4000)
 
 
 class RagAskIn(BaseModel):
+    """RAG 问答请求体：问题 + 可选的最近历史（供查询改写消歧）。"""
+
     model_config = ConfigDict(extra="ignore")
 
     question: str = Field(min_length=1, max_length=2000, description="针对我的文档的提问")
@@ -196,11 +234,14 @@ class RagAskIn(BaseModel):
 
 
 class RagSource(BaseModel):
+    """一条引用来源：答案依据的文档块，供前端展示「答案从哪来」。"""
+
     index: int
     doc_id: int
     title: str
     chunk_idx: int
     snippet: str
+    # 结构化切块时的章节标题与层级路径（可选，普通切块没有）
     section: str | None = None
     section_path: list[str] | None = None
     char_start: int | None = None
@@ -211,11 +252,14 @@ class RagSource(BaseModel):
 
 
 class RagAnswerOut(BaseModel):
+    """RAG 问答响应：生成答案、命中的来源列表与命中条数。"""
+
     answer: str
     sources: list[RagSource]
     hit_count: int
 
 
+# 泛型类型变量：让 Page[DocumentOut]、Page[ConversationOut] 能复用同一个分页壳
 T = TypeVar("T")
 
 

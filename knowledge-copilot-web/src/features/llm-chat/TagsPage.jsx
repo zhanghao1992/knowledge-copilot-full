@@ -14,6 +14,8 @@ import * as chatApi from "@/api/chat";
 const SAMPLE = `我们计划在下个版本给知识副驾加上权限分级：免费用户每天只能问 20 次，
 企业版不限量并开放文档批量上传。商务侧已和两家试点客户谈妥，预计下月中旬上线。`;
 
+// 分类 → 徽章样式的映射表；分类集合是后端 Pydantic 固定的四选一，
+// 前端只决定怎么展示，无法也不需要提交 category（由模型产出、后端校验）
 const CATEGORY_STYLE = {
   技术: "badge-user",
   产品: "badge-success",
@@ -22,8 +24,9 @@ const CATEGORY_STYLE = {
 };
 
 export default function TagsPage() {
+  // 默认填示例文本，打开页面就能直接体验结构化输出
   const [content, setContent] = useState(SAMPLE);
-  const [result, setResult] = useState(null);
+  const [result, setResult] = useState(null); // 成功后是 {summary, tags, category}
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
 
@@ -122,6 +125,7 @@ export default function TagsPage() {
                   ))}
                 </div>
               </div>
+              {/* 折叠展示原始 JSON：帮助对照「LLM 自由输出 → 后端校验/规整成对象」的结果 */}
               <details className="tags-raw">
                 <summary className="muted text-sm">查看原始 JSON（Pydantic 校验后）</summary>
                 <pre className="doc-view-content mono">{JSON.stringify(result, null, 2)}</pre>

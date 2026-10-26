@@ -28,6 +28,12 @@ async def ask(
     llm: LLMClient = Depends(get_llm_client),
     reranker: Reranker | None = Depends(get_reranker),
 ) -> dict:
+    """POST /api/v1/rag/ask：用「我的文档」检索增强后回答，需登录（401）。
+
+    路由本身很薄：鉴权 + 解析问题/历史后，整条检索-重排-生成链路交给
+    rag_service.answer_question。reranker 可选（默认关闭，未启用时为 None）。
+    请求体里的 history 是前端带来的多轮上下文；检索与生成的属主隔离在服务/检索层强制。
+    """
     result = await answer_question(
         db,
         current_user,

@@ -7,10 +7,13 @@
 
 import { http } from "./client";
 
+// body: {message(1~1000 字), times(1~10)}；
+// 返回 {reply, request_id}，越界/为空被 Pydantic 拒成 422
 export function echo(body) {
   return http.post("/echo", body);
 }
 
+// 无需参数；返回 {say, request_id}，request_id 来自请求头或后端现生成的 uuid
 export function hello() {
   return http.get("/hello");
 }
