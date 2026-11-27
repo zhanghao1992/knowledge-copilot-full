@@ -5,6 +5,9 @@
 *.iml
 .dsh-vision-router/
 
+# ---- WorkBuddy 工作区数据（本地日志与记忆，不进版本库）----
+.workbuddy/
+
 # ---- Python（后端）----
 .venv/
 __pycache__/

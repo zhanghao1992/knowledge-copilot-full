@@ -49,7 +49,7 @@
 | **12** | 异步队列 + 部署上线 | ARQ+Redis 替换 BackgroundTasks、Docker/compose（统一 PG17/pgvector:pg17）、HTTPS+Nginx SSE 反代、CI、**公网部署 + 2–3 真人试用** | 大幅瘦身：pgvector 已在 W11；只保上线必需项；压测/恢复演练降选做 |
 
 不变的：技术选型主干（Python 3.12 + uv / FastAPI / Pydantic v2 / SQLAlchemy 2 + Alembic /
-裸 SDK→LangGraph / Chroma→pgvector / ARQ / SSE / React+Vite+TS）、每周七段文档结构、
+裸 SDK→LangGraph / Chroma→pgvector / ARQ / SSE / React+Vite+JS(JSX)）、每周七段文档结构、
 60% 写码 / 25% 文档笔记 / 15% 自测复盘的节奏。
 
 ---
@@ -69,7 +69,19 @@
 ## 四、登记到后续周、本周不做的事项
 
 - 流式悬挂消息落库 + usage 消费 → **W10**（与前端联调同批改）
-- PG 版本统一 PG17 / pgvector:pg17 → **W12 容器化时**落地（compose.yml 现为 postgres:18，开发不依赖）
+- PG 版本统一 → **W12 容器化时**落地（目标版本已按第五节校准为 PG18，开发不依赖）
 - 探针、结构化访问日志 → **W12**
 - 压测、灾难恢复演练 → W12 选做（保上线优先）
 - 多模态（图片/PDF OCR）、bge-m3/Qwen3-Embedding 升级、Langfuse 自托管 → 各周选做
+
+---
+
+## 五、后续校准（2026-11-27，W7 完成后）
+
+以下三条**以本节为准**；上文表格记录的是 2026-10-22 当时的裁决，保留作决策留痕，不再回改。
+
+| 项 | 10-22 裁决 | 现状 / 新结论 | 为什么 |
+|---|---|---|---|
+| PG 版本 | 统一 PG17 / `pgvector:pg17` | **统一 PostgreSQL 18 / `pgvector/pgvector:pg18`**（W12 部署前先 `docker pull` 确认 tag 可用） | 本地 compose.yml 已在跑 `postgres:18`，数据卷是 PG18 格式；降级到 17 会导致数据不兼容，所以以运行现状为准往上对齐 |
+| 前端语言 | React + Vite + TS | **React 18 + Vite 7 + JavaScript(JSX)** | W7 已整体改写（移除 typescript / tsconfig / types.ts），build 简化为 `vite build`；接口形状改由后端 Pydantic + `docs/api-mapping.md` 对照 |
+| DB 端口 | 5434（当时 5432 被占用） | **5432** | 占用 5432 的 `taskflow-postgres` 容器已不存在，`kc-postgres` 现监听 `0.0.0.0:5432->5432`；`.env` / `.env.example` / `config.py` 默认值 / compose.yml 全是 5432。若再冲突，compose.yml 的 ports 与 `APP_DATABASE_URL` 必须一起改 |

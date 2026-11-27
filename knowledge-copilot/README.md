@@ -1,140 +1,227 @@
 # knowledge-copilot（知识副驾）
 
 AI 全栈 12 周学习的主线项目：一个「喂文档就能问答」的 RAG + Agent 应用。
-每周往上长一层，路线见上层目录 [`../学习文档/README.md`](../学习文档/README.md)。
+每周往上长一层，路线见上层目录 [`../学习文档/README.md`](../学习文档/README.md)，
+配套前端见 [`../knowledge-copilot-web/README.md`](../knowledge-copilot-web/README.md)。
 
-当前进度：**第 5 周 · 第一次调用大模型**（OpenAI 兼容协议 × DeepSeek：裸 AsyncOpenAI、多轮、SSE 流式、结构化输出、错误分类/重试、usage 记账）。
+当前进度：**第 7 周 · RAG 工程化**（结构化父子分块 → 向量 + BM25 双路召回 → RRF 融合 →
+共识门控 → 可选 cross-encoder 重排 → 父块上下文预算 → 基于文档回答并给出引用）。
+W1–W7 前后端同周同步，接口契约以 `app/schemas.py` + 前端 `docs/api-mapping.md` 为唯一事实来源。
+
+> 每周的踩坑与「为什么」写在 [`WEEK4-NOTES`](WEEK4-NOTES.md) / [`WEEK5-NOTES`](WEEK5-NOTES.md) /
+> [`WEEK6-NOTES`](WEEK6-NOTES.md) / [`WEEK7-NOTES`](WEEK7-NOTES.md)，本文只放「现在是什么」。
 
 ## 技术栈（当前）
 
-- Python 3.12（uv 已 pin 到 `.python-version`）
-- FastAPI + Uvicorn
-- Pydantic v2 / pydantic-settings（入参校验 + 配置）
+- Python 3.12 + uv（`.python-version` 已 pin）
+- FastAPI + Uvicorn；Pydantic v2 / pydantic-settings（HTTP 入参与 LLM 出参都校验）
 - SQLAlchemy 2（async ORM）+ Alembic（迁移）+ asyncpg（Postgres）/ aiosqlite（测试）
-- argon2（pwdlib）密码哈希 + PyJWT 签发/校验 token
-- openai（AsyncOpenAI，OpenAI 兼容协议指向 DeepSeek）+ tiktoken（本地 token 估算）
-- Postgres 16+（本地用 Docker Compose）；测试用临时 SQLite
-- ruff（lint/format）、pytest（当前 **49 个测试全绿**）
+- `pwdlib[argon2]`（Argon2 慢哈希）+ PyJWT（登录与鉴权）
+- `openai`（AsyncOpenAI，OpenAI 兼容协议指向 DeepSeek）+ tiktoken（本地 token 估算）
+- **Embedding**：sentence-transformers + 本地 `BAAI/bge-small-zh-v1.5`（512 维，走 hf-mirror）
+- **向量库**：Chroma（持久化 `./chroma_db`），**关键词索引**：rank-bm25 + jieba（`./data/bm25_corpus.json`）
+- **重排**：`BAAI/bge-reranker-v2-m3`（cross-encoder，惰性加载，默认关）
+- **文档解析**：pymupdf（PDF）/ python-docx（docx），为 W10 文件上传铺路
+- Postgres 18（本地 Docker Compose）；测试用临时文件 SQLite
+- ruff（lint）、pytest（当前 **134 个测试全绿**，假 LLM / 假向量库，离线零费用）
 
 ## 目录结构
 
 ```
 app/
-  main.py                 # 入口：lifespan（含 engine.dispose）、CORS、统一错误、路由注册
-  models.py               # ORM：User / Document / Conversation / Message（外键均 ON DELETE CASCADE）
+  main.py                 # 入口：lifespan、CORS、请求日志、统一错误、挂总路由
+  schemas.py              # Pydantic 契约：auth / document / chat / rag / Page[T]
   db.py                   # async engine、SessionLocal、get_db（事务依赖，成功自动 commit）
-  schemas.py              # Pydantic 契约：auth / Document / chat / Conversation / Message / DocumentTags
+  models/                 # W6 起由单文件拆成包（再导出，外部 import 不变）
+    base.py enums.py user.py document.py chat.py
   core/
-    config.py             # 环境变量（APP_ 前缀，读 .env）：database_url/secret_key/llm_*
+    config.py             # APP_ 前缀读 .env；prod 弱密钥/localhost CORS 直接 fail-fast
     errors.py             # 统一业务错误 AppError
-    security.py           # argon2 哈希校验 + JWT 签发/解析
-  crud/                   # 数据访问层（只懂 DB，不懂 HTTP）
-    user.py               #   用户 CRUD、邮箱唯一、list_with_document_count（JOIN 聚合）
-    document.py           #   文档 CRUD，所有查询都带 owner_id（属主隔离）
-    chat.py               #   会话/消息 CRUD，会话查询都带 user_id（属主隔离）
-  services/
-    llm.py                # LLM 集中封装：AsyncOpenAI、错误映射、有限重试、tiktoken、结构化输出
-  middleware/
-    request_log.py        # 请求日志中间件
+    security.py           # 密码哈希校验 + JWT 签发/解析
   api/
-    deps.py               # get_db / get_current_user（JWT）/ require_role（RBAC）/ get_llm_client
+    deps.py               # get_current_user(JWT) / require_role / get_llm_client / get_reranker
     routes/
-      health.py           # GET  /api/v1/health
-      echo.py             # POST /api/v1/echo、GET /api/v1/hello
-      auth.py             # POST /auth/register、/auth/login、GET /auth/me
-      documents.py        # /documents REST 五接口（全部需登录 + 属主隔离）
-      admin.py            # GET /admin/users（仅 admin，OUTER JOIN+COUNT）
-      chat.py             # /chat、/chat/stream、/chat/tags、/conversations（多轮 + SSE）
-alembic/                  # 迁移环境（async），versions/ 里是迁移脚本
-scripts/
-  nplus1_demo.py          # N+1 对照实验：懒加载 1+N / selectinload 2 / 聚合 1
-  security_check.sh       # 真实 HTTP 越权（IDOR）/RBAC 实验脚本
-  llm_experiments.py      # 第5周真实 LLM 实验（首调/usage/算钱、错误、temperature、token 对照）
-tests/                    # pytest（TestClient + 临时 SQLite + 依赖覆盖，LLM 全 mock）
-compose.yml              # 本地 Postgres（宿主机 5432 -> 容器 5432，库名 knowledge-copilot）
+      __init__.py         # 路由聚合：所有子路由统一挂 /api/v1（类似 axios baseURL）
+      health.py echo.py auth.py admin.py documents.py chat.py rag.py
+  crud/                   # 数据访问层（只懂 DB，不懂 HTTP）
+    user.py document.py chat.py
+  services/               # 业务逻辑层
+    llm.py                #   W5：AsyncOpenAI、错误分类、有限重试、结构化输出
+    chat_service.py       #   W5：多轮会话编排
+    embedding.py          #   W6：本地 bge，同步 CPU 推理用 to_thread 不堵事件循环
+    vector_store.py       #   W6：Chroma 持久化 + 内存实现（测试用）
+    chunking.py           #   W6/W7：字符滑窗 → 结构化父子块（#/## 标题切节）
+    ingest_service.py     #   W6/W7：离线段，切块 → embedding → 两套索引（幂等 reindex）
+    keyword_index.py      #   W7：BM25Okapi + jieba、按 owner 文档数自适应下限
+    retrieval.py          #   W7：相关性过滤、RRF 融合、两路共识门控
+    rerank.py             #   W7：cross-encoder 重排（开关控制，默认关）
+    query_rewrite.py      #   W7：追问改写成自包含问题，失败静默回退
+    context_budget.py     #   W7：先丢最不相关父块，再句子级压缩
+    doc_loader.py         #   W7：md/txt/PDF/docx 解析（W10 上传用）
+    rag_service.py        #   W6/W7：在线段，双路召回 → 去重到父节 → 拼 prompt → LLM
+  eval/metrics.py         # W7：Recall@k / MRR 等指标
+  middleware/request_log.py
+alembic/versions/         # 3 个迁移：建表 / conversations+messages / documents.status
+scripts/                  # 实验与评估脚本（见下）
+evals/
+  rag_qa.jsonl            # W7 黄金问答集 17 条（12 独立 + 2 追问 + 3 无答案）
+  corpus/秘银员工手册.md  # 评估语料
+  last_retrieval_metrics.json   # 上次 eval 结果，供改动前后 diff
+compose.yml               # 本地 Postgres（宿主 5432 → 容器 5432），容器名 kc-postgres
 .env.example              # 复制成 .env 使用，.env 不进 git
 ```
 
 ## 数据模型
 
-- `users`：id、email（唯一）、name、hashed_password、role（`user`/`admin`，默认 user）、created_at
-- `documents`：id、title、content、owner_id（外键 → users.id，`ON DELETE CASCADE`）、created_at
-- `conversations`：id、title、user_id（外键 → users.id，`ON DELETE CASCADE`）、created_at
-- `messages`：id、conversation_id（外键 → conversations.id，`ON DELETE CASCADE`）、role、
-  content、prompt_tokens、completion_tokens、created_at
-- 删用户级联删其文档与会话；删会话级联删其消息（已在 Postgres 上实测外键与迁移回滚）。
+- `users`：id、email（唯一）、name、hashed_password、role（`user`/`admin`）、created_at
+- `documents`：id、title、content、owner_id（→ users.id，`ON DELETE CASCADE`）、
+  **status**（`processing`/`ready`/`failed`，Enum + 显式 CHECK 双约束）、created_at
+- `conversations`：id、title、user_id（→ users.id，CASCADE）、created_at
+- `messages`：id、conversation_id（CASCADE）、role、content、prompt_tokens、completion_tokens、created_at
+- 关系库之外还有两套独立存储：Chroma 向量库（`./chroma_db`）与 BM25 语料
+  （`./data/bm25_corpus.json`）。**删文档必须三处都清，没有跨库事务**——DELETE 路由里先清索引再删关系行。
 
-## 接口（第 4 周）
+## 接口一览（前缀统一 `/api/v1`）
+
+### 基础与认证（W1–W4）
 
 | 方法 | 路径 | 说明 | 状态码 |
 |---|---|---|---|
-| POST | `/api/v1/auth/register` | 注册（邮箱密码，argon2 哈希存库） | 201 / 409 / 422 |
-| POST | `/api/v1/auth/login` | 登录，返回 JWT（邮箱不存在/密码错统一 401 防枚举） | 200 / 401 |
-| GET | `/api/v1/auth/me` | 当前登录用户 | 200 / 401 |
-| GET | `/api/v1/documents` | 我的文档分页 | 200 / 401 |
-| POST | `/api/v1/documents` | 建文档（**owner 取自 token，body 里的 owner_id 被忽略**） | 201 / 401 |
-| GET/PATCH/DELETE | `/api/v1/documents/{id}` | 属主内 CRUD；访问他人资源统一 **404**（不泄露存在性） | 200/204/404 |
-| GET | `/api/v1/admin/users` | 全部用户 + 文档数，仅 role=admin | 200 / 403 |
+| GET | `/health` | 健康检查 | 200 |
+| POST | `/echo`、GET `/hello` | 参数校验 / 依赖注入演练 | 200 / 422 |
+| POST | `/auth/register` | 注册（邮箱密码，慢哈希存库） | 201 / 409 / 422 |
+| POST | `/auth/login` | 登录返回 JWT（邮箱不存在/密码错统一 401 防枚举） | 200 / 401 |
+| GET | `/auth/me` | 当前登录用户 | 200 / 401 |
+| GET | `/documents` | 我的文档分页（`Page[DocumentOut]`，响应含 status） | 200 / 401 |
+| POST | `/documents` | 建文档并**同步建索引**（owner 取自 token，body 的 owner_id 被忽略） | 201 / 401 |
+| GET/PATCH/DELETE | `/documents/{id}` | 属主内 CRUD；PATCH 改正文会 reindex，DELETE 清索引；越权统一 **404** | 200/204/404 |
+| GET | `/admin/users` | 全部用户 + 文档数，仅 admin | 200 / 403 |
 
-## 接口（第 5 周 · LLM，全部需登录）
+### LLM 对话（W5，全部需登录）
 
-| 方法 | 路径 | 说明 | 关键状态码 |
-|---|---|---|---|
-| POST | `/api/v1/chat` | 单轮对话，返回 answer/finish_reason/usage/估算 token | 200 / 401 / 4xx LLM |
-| POST | `/api/v1/chat/stream` | 单轮 SSE 流式：`data:{delta}` 逐帧 + `data:[DONE]`，错误进 `event:error` | 200 |
-| POST | `/api/v1/chat/tags` | 结构化输出 `DocumentTags`（summary/tags/category） | 200 / 422 |
-| POST | `/api/v1/conversations` | 新建会话（属主=登录用户） | 201 |
-| GET | `/api/v1/conversations` | 我的会话分页 | 200 |
-| GET | `/api/v1/conversations/{id}/messages` | 某会话全部消息；他人会话统一 404 | 200 / 404 |
-| POST | `/api/v1/conversations/{id}/messages` | 多轮对话（历史全量拼接，落库 user+assistant+usage） | 201 / 404 |
-| POST | `/api/v1/conversations/{id}/stream` | 多轮 SSE 流式（独立短事务，避免流式期间占住写事务） | 200 / 404 |
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/chat` | 单轮对话，返回 answer/finish_reason/usage/估算 token |
+| POST | `/chat/stream` | 单轮 SSE：`data:{delta}` 逐帧 + `[DONE]`，错误只能进 `event:error`（头已 200 不能改 500） |
+| POST | `/chat/tags` | 结构化输出 `DocumentTags`（summary/tags/category） |
+| POST/GET | `/conversations` | 新建 / 分页列出我的会话 |
+| GET | `/conversations/{id}/messages` | 某会话全部消息（他人会话 404） |
+| POST | `/conversations/{id}/messages` | 多轮对话（历史全量拼接，落库 user+assistant+usage） |
+| POST | `/conversations/{id}/stream` | 多轮 SSE（独立短事务，避免流式期间占住写事务） |
 
 LLM 错误统一信封：`llm_unauthorized(401)` / `llm_rate_limited(429)` /
-`llm_bad_request(400，不重试)` / `llm_unavailable(504，超时)` /
-`llm_upstream_error(502)` / `llm_invalid_output(422)`。
+`llm_bad_request(400，不重试)` / `llm_unavailable(504)` / `llm_upstream_error(502)` /
+`llm_invalid_output(422)`。
+
+### RAG 问答（W6/W7，需登录）
+
+| 方法 | 路径 | 请求 | 响应 |
+|---|---|---|---|
+| POST | `/rag/ask` | `question`（≤2000 字）+ 可选 `history`（≤6 条，供追问改写） | `answer` + `sources[]` + `hit_count` |
+
+`sources[]` 每条含 `index`（与答案里的 `[n]` 行内引用对齐）、`doc_id`、`title`、
+`chunk_idx`、`snippet`，以及可选的 `section` / `section_path` / `char_start`（结构化切块溯源），
+和检索过程分 `distance`（余弦距离，越小越像）/ `keyword_score`（BM25，越大越像）/
+`rrf_score`（融合分）。**三个分数都可能为 `null`**（纯 BM25 命中就没有 distance），
+前端必须判空后才 `.toFixed()`——W7 修过一个真实白屏 bug。
+
+`hit_count=0` 时两路检索皆空，后端**直接拒答、根本不调模型**（省钱且杜绝硬编）。
+属主隔离在检索层强制：向量查询的 `where={"owner_id": ...}` 是 Protocol 签名上的必填参数，
+BM25 语料也按 owner 分库，不是「查完再过滤」。
+
+### 错误信封
+
+业务错误 `{"error":{"code","message"}}`；参数校验失败 422 收敛成
+`validation_error` + 字段 `details`；未预期异常 500 统一 `internal_error`（只记日志，不泄漏堆栈）。
+
+## RAG 检索管线（W6 → W7）
+
+```
+文档：切块(父子块) → embedding → Chroma + BM25 语料   [POST/PATCH /documents 时同步执行]
+提问：history → query rewrite → 问题 embedding
+      → 向量召回 + BM25 召回 → 相关性过滤 → RRF 融合
+      → 两路共识门控 → (可选) cross-encoder rerank
+      → 去重到父节 → 上下文预算 → 拼 prompt(低温 0.1) → LLM
+```
+
+几个「为什么」值得记住（细节在 W6/W7 笔记）：
+
+- **共识门控不用固定分数阈值**：BM25 绝对分随语料规模漂移（同一个错误码 token，1 篇文档 ~2.8 分、
+  10 篇 ~4.9 分），而无答案噪声也能碰巧拿 2.9 分，真命中与噪声在小库里区间重叠。
+  改成数「证据来源」：两路都召回 → 保留；零共识时只留 BM25 强命中（≥3.0）；都没有 → 空、拒答。
+- **父子块（small-to-big）**：短子块进索引做精准命中，命中后取整节父文本喂 LLM；
+  同一节多块命中只占一个上下文位。
+- **rerank 默认关**：双塔召回快而浅、cross-encoder 准而慢（约 2.2GB 模型），只对门控后少量候选跑；
+  小 eval 集 Recall 已到 1.0，开关由数字决定何时开（`APP_RERANK_ENABLED=false`）。
+- **换 embedding 模型必须全量 reindex**：向量空间不同，新旧向量不能共库检索；
+  W11 迁 pgvector 时用 W7 的 eval 集做回归。
+- **目前 ingest 同步执行**：上传大文档会慢且一直 processing；W10 改 BackgroundTasks 真异步，W12 上 ARQ。
+
+评估基线（`scripts/eval_rag.py`，17 条黄金问答，纯检索、不调 LLM、秒级零成本）：
+
+| 配置 | Recall@4（独立 12 题） | MRR | 无答案空召回 |
+|---|---|---|---|
+| vector（W6 基线，加距离门槛） | 1.000 | 1.000 | — |
+| hybrid（+BM25/RRF/共识门控） | 1.000 | 1.000 | 3/3 干净拒答 |
+| hybrid + rerank | 1.000 | 1.000 | 3/3 |
+
+小语料上向量基线已满分，混合检索的数字没有提升空间——它的价值是**编号类问题有双路证据**
+和为更大更脏的真实语料买保险。别用满分自欺，eval 集要随线上坏 case 持续扩充（W11 闭环）。
+追问改写单独评估：固定阈值下 Recall@4 从 0/2 → **2/2**（`scripts/eval_followup.py`，真实 LLM 对照）。
 
 ## 快速开始
 
 ```bash
-# 1) 装依赖
+cd knowledge-copilot
+export UV_CACHE_DIR="$PWD/.uv-cache"        # 避开 ~/.cache/uv 的权限坑
+
 uv sync
-
-# 2) 准备配置与数据库
-cp .env.example .env          # 按需改 APP_DATABASE_URL / APP_SECRET_KEY / APP_LLM_API_KEY
-docker compose up -d db       # 本地 Postgres（宿主机端口 5432，库名 knowledge-copilot）
-uv run alembic upgrade head   # 建表（迁移脚本在 alembic/versions）
-#   真实调用大模型需在 .env 填 APP_LLM_API_KEY（DeepSeek key），否则 chat 接口返回 401
-
-# 3) 起开发服务器（热重载）
-uv run uvicorn app.main:app --reload
-#   Swagger：http://127.0.0.1:8000/docs（8000 被占就换 --port）
-
-# 4) 试一下
-curl -X POST localhost:8000/api/v1/auth/register \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"a@x.com","password":"pw123456","name":"A"}'
-# 登录拿 token
-TOKEN=$(curl -s -X POST localhost:8000/api/v1/auth/login \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"a@x.com","password":"pw123456"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
-curl localhost:8000/api/v1/documents -H "Authorization: Bearer $TOKEN"
+cp .env.example .env                        # 按需改 APP_DATABASE_URL / APP_SECRET_KEY / APP_LLM_API_KEY
+docker compose up -d db                     # 本地 Postgres：宿主 5432 → 容器 5432
+uv run alembic upgrade head                 # 建表（3 个迁移）
+uv run uvicorn app.main:app --reload --port 8001
+#   Swagger：http://127.0.0.1:8001/docs（前端 Vite 代理默认指向 8001）
 ```
 
-## 实验脚本
+端口以 `compose.yml` 与 `.env` 的 `APP_DATABASE_URL` 为准（当前都是 5432）；若 5432 被占用，
+**两处要一起改**。真实 LLM 调用需在 `.env` 填 `APP_LLM_API_KEY`，否则 chat/rag 接口返回 401。
+
+本地模型第一次运行会下载权重，国内网络建议：
 
 ```bash
-# N+1 对照（默认 SQLite 内存库；NPLUS1_URL 可指向 Postgres）
-PYTHONPATH=. uv run python scripts/nplus1_demo.py
-#   懒加载 6 条(1+N) / selectinload 2 条 / JOIN+COUNT 1 条
-
-# 真实 HTTP 越权实验（先起服务）
-BASE_URL=http://127.0.0.1:8000/api/v1 bash scripts/security_check.sh
-
-# 第 5 周：真实 LLM 实验（先在 .env 填 APP_LLM_API_KEY）
-PYTHONPATH=. uv run python scripts/llm_experiments.py all
-#   first：打印完整返回/usage 并按价目算钱；errors：错key/超时/超窗；
-#   temperature：0 vs 1 各 5 次；tokens：tiktoken 估算 vs 真实 usage
+export HF_HOME="$PWD/.hf-cache" HF_ENDPOINT=https://hf-mirror.com   # 沙箱里默认缓存目录不可写
+# 可选开关：APP_RERANK_ENABLED=true（先跑 eval 确认收益再开，模型约 2.2GB）
 ```
+
+试一下（登录拿 token 后建文档 → 提问）：
+
+```bash
+curl -X POST localhost:8001/api/v1/auth/register -H 'Content-Type: application/json' \
+  -d '{"email":"a@x.com","password":"pw123456","name":"A"}'
+TOKEN=$(curl -s -X POST localhost:8001/api/v1/auth/login -H 'Content-Type: application/json' \
+  -d '{"email":"a@x.com","password":"pw123456"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
+curl -X POST localhost:8001/api/v1/documents -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"title":"员工手册","content":"# 年假\n每年 12 天年假。"}'
+curl -X POST localhost:8001/api/v1/rag/ask -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"question":"年假几天"}'
+```
+
+## 实验与评估脚本
+
+```bash
+# 只用临时 SQLite，不需要 Docker / 真实 LLM
+PYTHONPATH=. uv run python scripts/nplus1_demo.py         # N+1 对照：懒加载 1+N / selectinload 2 / 聚合 1
+BASE_URL=http://127.0.0.1:8001/api/v1 bash scripts/security_check.sh   # 真实 HTTP 越权 / RBAC 实验
+PYTHONPATH=. uv run python scripts/llm_experiments.py all # W5 真实 LLM：usage 算钱 / 错误 / temperature / token
+PYTHONPATH=. uv run python scripts/week6_embedding_demo.py              # W6 句向量几何直觉
+PYTHONPATH=. uv run python scripts/week6_rag_experiment.py              # W6 裸 LLM vs RAG + 跨租户隔离
+
+# W7：纯检索评估（零 LLM 成本）与追问改写真实 LLM 对照
+PYTHONPATH=. uv run python scripts/eval_rag.py            # 三档配置，结果写 evals/last_retrieval_metrics.json
+PYTHONPATH=. uv run python scripts/eval_followup.py       # 改写前 vs 改写后 Recall@4
+```
+
+> 真实 API key / 真实 LLM 实验需本人在场确认；自动化测试一律用 `tests/fakes.py` 的假实现，不花真实费用。
 
 ## 数据库迁移（Alembic）
 
@@ -145,50 +232,75 @@ uv run alembic downgrade -1                        # 回滚上一版
 uv run alembic current                             # 当前版本
 ```
 
+W6 加 `documents.status` 时踩过：SQLite 不支持在线加约束，迁移要用
+`batch_alter_table`；且 `Enum(native_enum=False)` 在 SQLite 不生成 CHECK，
+模型里另写了显式 `CheckConstraint`，两边都不依赖方言行为。
+
 ## 质量检查
 
 ```bash
-uv run ruff check .          # lint
+export UV_CACHE_DIR="$PWD/.uv-cache"
+uv run ruff check .          # lint（line-length=100）
 uv run ruff format .         # 格式化
-uv run pytest                # 测试（用临时 SQLite，不依赖 Docker）
+uv run pytest                # 134 个测试，临时 SQLite + 依赖覆盖，假 LLM / 假向量库
 ```
+
+沙箱环境下 pytest 默认临时目录可能误报 `FileExistsError`，可指定
+`uv run pytest --basetemp="$PWD/.pytest-tmp/verify"`（跑完删掉该目录）。
 
 ## 已完成清单
 
 ### 第 1 周 · Python + FastAPI 起步
-- [x] 跑通 `/health`，热重载，`/docs` Swagger
-- [x] `POST /echo` + 非法 JSON 自动 422；`Depends` 注入 request_id
-- [x] pydantic-settings 读 `.env`；`.env` 进 `.gitignore`
-- [x] 全局异常处理 `AppError` → `{error:{code,message}}`
-- [x] ruff + pytest
+- [x] `/health`、热重载、`/docs`；`POST /echo` + 非法 JSON 自动 422；`Depends` 注入 request_id
+- [x] pydantic-settings 读 `.env`；统一错误信封；ruff + pytest
 
 ### 第 2 周 · HTTP/REST 与分层
-- [x] notes REST 五接口，状态码用对（200/201/204/404/409/422）
-- [x] 分页 `skip/limit/total`；PATCH 局部更新语义
+- [x] notes REST 五接口（200/201/204/404/409/422）；分页 `skip/limit/total`；PATCH 局部更新
 - [x] route → service 分层；请求日志中间件；CORS
 
 ### 第 3 周 · 关系数据库与 SQL（纯 SQL，不接 ORM）
-练习在 [`sql/week3/`](./sql/week3/README.md)。
-- [x] 建表约束/级联、JOIN/聚合、索引 EXPLAIN、事务；SQLite + Postgres 双跑通
+- [x] 练习在 [`sql/week3/`](./sql/week3/README.md)：约束/级联、JOIN/聚合、索引 EXPLAIN、事务；SQLite + Postgres 双跑通
 
 ### 第 4 周 · ORM 与认证授权
-- [x] SQLAlchemy 2 async：engine/会话/事务依赖 `get_db`（成功自动 commit）
-- [x] User/Document ORM 模型，属主外键 `ON DELETE CASCADE`（已实测级联）
-- [x] Alembic async 迁移：autogenerate + 人工通读 + upgrade/downgrade 回滚闭环
-- [x] CRUD 层；文档所有查询带 owner_id；N+1 三方案对照（6/2/1 条 SQL）
-- [x] argon2 密码哈希；注册/登录/JWT 签发解析；登录失败统一 401 防邮箱枚举
-- [x] `get_current_user` 登录保护 + `require_role` RBAC（admin 接口）
-- [x] 防 IDOR：owner 只取自 token（body owner_id 被忽略），越权统一 404
-- [x] 测试 25 个（auth/documents/admin，临时 SQLite + 依赖覆盖）；HTTP 越权脚本 8/8 通过
+- [x] SQLAlchemy 2 async：`get_db` 事务依赖；User/Document 模型，外键 CASCADE 实测
+- [x] Alembic 迁移 upgrade/downgrade 闭环；N+1 三方案对照（6/2/1 条 SQL）
+- [x] 慢哈希 + JWT；登录失败统一 401 防枚举；RBAC（admin）
+- [x] 防 IDOR：owner 只取自 token，越权统一 404；测试 25 个 + HTTP 越权脚本 8/8
 
-### 第 5 周 · 第一次调用大模型（OpenAI 兼容协议 × DeepSeek）
+### 第 5 周 · 第一次调用大模型
 - [x] `AsyncOpenAI` 服务层集中封装（timeout=30），裸调理解原理（不上 LangGraph）
-- [x] `POST /chat` 单轮 + `/conversations` 多轮（历史全量拼接，证明模型无状态）
-- [x] conversations/messages 两表 + Alembic 迁移（Postgres 验 upgrade/downgrade 闭环）
-- [x] 会话属主隔离（复用 *_for_user，越权 404 统一信封；已实测）
-- [x] SSE 流式（单轮/多轮）：delta 帧 + [DONE]，错误只能 `event:error`（头已 200 不能改 500）
-- [x] 结构化输出 `/chat/tags`：优先 beta.parse，降级 JSON mode + Pydantic 校验，失败回灌重试
-- [x] 错误分类映射 + 有限指数退避重试（只重试 429/5xx/超时，400/401 不重试）
-- [x] usage（prompt/completion tokens）落 messages 表；tiktoken 本地估算（与真实 usage 对照）
-- [x] 测试 49 个（chat 15 + llm 服务 9，全部 FakeLLM/假 SDK，不打真实网络）
-- [x] `scripts/llm_experiments.py`（错key 401 / 短超时已在无 key 下实测；首调算钱/超窗/temperature 待真实 key）
+- [x] `/chat` 单轮 + `/conversations` 多轮（历史全量拼接，证明模型无状态）；两表 + 迁移
+- [x] SSE 流式（单轮/多轮）：delta 帧 + `[DONE]`，错误只能 `event:error`
+- [x] `/chat/tags` 结构化输出：beta.parse 优先、降级 JSON mode + Pydantic 校验、失败回灌重试
+- [x] 错误分类 + 有限指数退避重试（只重试 429/5xx/超时）；usage 落库；tiktoken 估算
+- [x] 测试 49 个（全部 FakeLLM，不打真实网络）
+
+### 第 6 周 · Embedding 与最小 RAG
+- [x] 本地 `bge-small-zh-v1.5`（512 维）+ Chroma 持久化；`to_thread` 避免同步 CPU 推理堵事件循环
+- [x] 字符滑窗切块（500/50）、ingest 幂等 reindex；`POST /rag/ask` 返回 answer + sources + hit_count
+- [x] `documents.status` 状态机（Enum + CHECK）+ Alembic 迁移（batch 模式双库验证）
+- [x] `app/models.py` 拆成 `app/models/` 包；向量检索 `where owner_id` 强制属主隔离
+- [x] 抗幻觉 prompt 三件套；命中 0 块直接拒答不调模型；裸 LLM vs RAG 真实对照实验
+- [x] 测试 71 个
+
+### 第 7 周 · RAG 工程化与评估
+- [x] 结构化父子分块（`#`/`##` 切节）、doc_loader（md/txt/PDF/docx，为 W10 上传铺路）
+- [x] BM25（rank-bm25 + jieba）+ 向量双路召回 → RRF 融合 → **两路共识门控** → 干净拒答
+- [x] cross-encoder rerank（惰性加载、开关默认关）、追问 query rewrite（失败静默回退）、上下文预算
+- [x] 17 条黄金问答 eval 集 + `scripts/eval_rag.py` / `eval_followup.py`；Recall@4 / MRR 基线
+- [x] sources 带 section/char_start/distance/keyword_score/rrf_score；前端修复 `null.toFixed` 白屏
+- [x] 前端工程 TS → JavaScript/JSX 改写；**134 个测试全过**，ruff 干净
+
+## 下一步与已登记的债
+
+**W8 · Function Calling**：裸 SDK 手写完整工具调用循环（tool_calls → 执行 → role=tool 回灌 →
+再决策），工具参数零信任校验、迭代次数熔断、RAG 检索封装成工具；按 10-22 计划调整，
+**最小对话滑窗**从 W11 前移到 W8 一起做。
+
+| 债务 | 排期 | 说明 |
+|---|---|---|
+| ingest 同步执行、大文档一直 processing | W10 | 改 FastAPI BackgroundTasks 真异步闭环；W12 换 ARQ |
+| 文件上传 + 前端多轮/流式 UI | W10 | doc_loader 已就绪；SSE 手写 fetch + ReadableStream |
+| 流式失败悬挂消息落库、消费 `include_usage` | W10 | 与前端联调同批改 |
+| Chroma → pgvector 迁移、eval 进 CI、Langfuse tracing | W11 | 用 W7 eval 集做召回回归 |
+| PG 版本统一 18 / `pgvector:pg18`、ARQ、Docker、公网部署 | W12 | 北极星：公网可访问 + 2–3 个真人试用 |

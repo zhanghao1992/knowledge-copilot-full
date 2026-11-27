@@ -6,7 +6,7 @@
 
 from fastapi import APIRouter
 
-from app.api.routes import health, auth, documents, rag, chat, admin, echo
+from app.api.routes import admin, auth, chat, documents, echo, health, rag
 
 # 所有接口统一版本前缀，类似前端 axios 的 baseURL="/api/v1"
 API_PREFIX = "/api/v1"

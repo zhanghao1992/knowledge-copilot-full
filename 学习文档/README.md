@@ -40,6 +40,7 @@
 > 滑窗前移 W8、MCP 加入 W9、W10 用 BackgroundTasks 消除"假异步"、W12 只保上线必需项；
 > 另修复 week7 不存在的 rank-bm24 包（正确为 rank-bm25）。完整裁决见
 > [PLAN-ADJUSTMENT-2026-10-22.md](./PLAN-ADJUSTMENT-2026-10-22.md)。
+> **2026-11-27 后续校准**：PG 版本统一 18、前端改 JS/JSX、DB 端口统一 5432，见该文档「五、后续校准」。
 > 北极星：**W12 末有公网可访问、2–3 个真人用过的成品；完成且上线 > 清单全勾。**
 
 **为什么选 RAG 知识库而不是"聊天机器人"**：它天然串起 AI 全栈的每一块——文件处理、数据库、Embedding、向量检索、LLM 编排、流式、评估，
@@ -57,7 +58,7 @@
 | 语言/包管理 | Python **3.12** + **uv** | 不用最新 3.14：部分 AI/数据库库的预编译包还没跟上。uv 一个工具替代 pip+venv+poetry，类比你熟悉的包管理器但更快 |
 | Web 框架 | **FastAPI** + Uvicorn | Python 最流行、带自动接口文档；和 Pydantic 深度绑定 |
 | 数据校验 | **Pydantic v2** | 类比前端的 Zod，但它同时校验 HTTP 入参**和** LLM 出参，是 AI 栈核心 |
-| 关系数据库 | **PostgreSQL 16** | 最主流开源关系库；周 3 先用零安装的 SQLite 入门 SQL，再切 Postgres |
+| 关系数据库 | **PostgreSQL 18** | 最主流开源关系库；周 3 先用零安装的 SQLite 入门 SQL，再切 Postgres。主线 `compose.yml` 固定 `postgres:18`（周 3 练习示例里的 PG16 只是教学快照） |
 | ORM / 迁移 | **SQLAlchemy 2** + **Alembic** | ORM 让你用 Python 对象操作数据库；Alembic 管理表结构版本 |
 | LLM 调用 | 先裸 **OpenAI SDK**（连 DeepSeek 兼容端点），周 9 再上 LangGraph | **先懂原理再用框架**，避免变成看不懂 HTTP 的调包侠 |
 | Embedding | 本地 `bge-small-zh` 或国产 embedding API | 不依赖海外服务，国内可跑 |
@@ -67,7 +68,7 @@
 | 异步任务 | **ARQ**（Redis） | 文档 embedding 这种慢活丢后台，类比"任务队列" |
 | 可观测/评估 | **Langfuse**（开源自托管）+ 自建 eval 集 | 看得见每次 AI 调用、能量化答得好不好 |
 | 部署 | Docker + compose + 一台云 VPS | 行业通用，周 12 从零讲 |
-| 前端 | **React + Vite + TS** | 你的主场，周 10 重点在 SSE 接入而非重学 React |
+| 前端 | **React 18 + Vite 7 + JavaScript(JSX)** | 你的主场，周 10 重点在 SSE 接入而非重学 React。W7 已由 TS 改写为 JS/JSX：零 UI 库、零 HTTP 库，接口形状以后端 Pydantic + `knowledge-copilot-web/docs/api-mapping.md` 为唯一事实来源 |
 
 > **国内网络提示**：`raw.githubusercontent.com`、部分 HuggingFace 域名直连受限。
 > 模型走 DeepSeek/火山/智谱等国内端点；embedding 设 `HF_ENDPOINT=https://hf-mirror.com`；Docker 配国内镜像。具体坑写在对应周。

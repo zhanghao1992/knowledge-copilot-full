@@ -164,7 +164,7 @@ compose 核心结构：
 ```yaml
 services:
   db:
-    image: pgvector/pgvector:pgvector:16
+    image: pgvector/pgvector:pg18   # 与本地 PG18 对齐；部署前先 docker pull 确认该 tag 可用
     environment: [POSTGRES_USER/copilot, POSTGRES_PASSWORD/copilot, POSTGRES_DB/copilot]
     volumes: ["pgdata:/var/lib/postgresql/data"]
     healthcheck: ["CMD-SHELL", "pg_isready -U copilot"]

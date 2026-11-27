@@ -122,7 +122,11 @@ def main() -> None:
                 # 注册返回 UserOut（不含 token），重复运行时邮箱可能已在，统一走登录拿 token
                 c.post(
                     "/api/v1/auth/register",
-                    json={"email": email, "password": "password123", "name": email.split("@")[0].title()},
+                    json={
+                        "email": email,
+                        "password": "password123",
+                        "name": email.split("@")[0].title(),
+                    },
                 )
                 r = c.post(
                     "/api/v1/auth/login",

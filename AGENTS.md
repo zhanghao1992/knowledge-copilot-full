@@ -40,8 +40,10 @@
   数据库访问在 crud，表结构在 models。统一错误用 `app/core/errors.py` 的 `AppError`，
   响应体形如 `{"error": {...}}`；分页用 `Page[T]` 信封（items/total/skip/limit）。
 - 配置走 pydantic-settings，env 前缀 `APP_`，读 `.env`；密钥绝不入库、绝不下发前端。
-- DB：本地 Docker Postgres，**宿主机端口 5434**（5432 被其它项目占用），容器名 kc-postgres；
-  连接串在 `.env` 的 `APP_DATABASE_URL`。测试用临时文件 SQLite + `dependency_overrides`
+- DB：本地 Docker Postgres（compose.yml 为 `postgres:18`），**宿主机端口 5432**，容器名 kc-postgres；
+  连接串在 `.env` 的 `APP_DATABASE_URL`。W4 时曾因 5432 被别的项目占用而改用 5434，
+  现在占用者已不在、本项目已改回 5432；若端口再冲突，必须**同时**改 compose.yml 的 ports
+  与 `APP_DATABASE_URL`。测试用临时文件 SQLite + `dependency_overrides`
   替换 `get_db`，不依赖真实数据库、不打真实 LLM（用 `tests/fakes.py` 的假客户端）。
 - 改模型后：`alembic revision --autogenerate -m "..."` → **人工通读生成的迁移** →
   `alembic upgrade head`，并验证 `downgrade -1` 可回滚。
