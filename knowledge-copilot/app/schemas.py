@@ -270,3 +270,39 @@ class Page(BaseModel, Generic[T]):  # noqa: UP046  Pydantic v2 要求显式 Gene
     total: int = Field(description="符合条件的总条数（用于算总页数）")
     skip: int
     limit: int
+
+
+# ---- 第 8 周：Function Calling / 工具循环 -------------------------------------
+
+
+class AgentChatIn(BaseModel):
+    """工具 Agent 对话入参：本轮提问 + 近期历史 + 可调的熔断上限。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    message: str = Field(min_length=1, max_length=4000, description="本轮提问")
+    history: list[ChatMessage] = Field(default_factory=list, max_length=20)
+    # 暴露给调用方只为课堂做「MAX_ITERATIONS=2 被熔断」实验；生产应收回服务端常量
+    max_iterations: int = Field(default=6, ge=1, le=10, description="工具循环最大轮数，1~10")
+
+
+class ToolStepOut(BaseModel):
+    """一步工具执行记录：前端用它画「Agent 做了什么」的过程卡片。"""
+
+    iteration: int
+    name: str
+    arguments: str  # 保留模型给的原始 JSON 字符串，便于观察坏参数
+    result: str
+    ok: bool
+
+
+class AgentChatOut(BaseModel):
+    """工具 Agent 响应：最终答案 + 全过程 + 累计 token 用量。"""
+
+    answer: str
+    steps: list[ToolStepOut]
+    iterations: int
+    prompt_tokens: int
+    completion_tokens: int
+    model: str
+    truncated: bool = Field(description="是否因达到最大轮数被熔断")

@@ -1,6 +1,6 @@
 # features/ —— 后续周次功能落点
 
-当前前端覆盖到**第 7 周**（`llm-chat/`、`rag/` 已落地）。
+当前前端覆盖到**第 8 周**（`llm-chat/`、`rag/`、`tools/` 已落地）。
 后端每周长出新能力时，在这个目录按功能建模块，保持 `api/`（纯 HTTP 契约）
 与 `features/`（页面 + 交互状态机）分层，与后端 `routes/` vs `services/` 的分层呼应。
 
@@ -31,7 +31,7 @@
 |---|---|---|---|
 | ~~W5~~ ✅ | ~~`features/llm-chat/`~~ | ~~首个 LLM 调用路由（OpenAI 兼容）~~ | 已完成：单轮 / 多轮 / 结构化输出三个页面（见上） |
 | W6/W7 ✅ | `features/rag/` | embedding + 向量库 + 混合检索 | 已完成：RAG 问答 + sources；文件上传/状态轮询留 W10 |
-| W8 | `features/tools/` | function calling | 工具调用结果卡片 |
+| W8 ✅ | `features/tools/` | function calling | 已完成：工具 Agent 问答 + steps 过程卡片 + history 滑窗演示 |
 | W9 | `features/agent/` | LangGraph | Agent 状态/节点过程 |
 | W10 | `features/chat/` | `/chat/stream` SSE | **本周重头戏**，见下 |
 | W11 | `features/observability/` | metrics/eval | token 用量、trace 展示 |

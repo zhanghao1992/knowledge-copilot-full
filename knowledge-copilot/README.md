@@ -4,9 +4,10 @@ AI 全栈 12 周学习的主线项目：一个「喂文档就能问答」的 RAG
 每周往上长一层，路线见上层目录 [`../学习文档/README.md`](../学习文档/README.md)，
 配套前端见 [`../knowledge-copilot-web/README.md`](../knowledge-copilot-web/README.md)。
 
-当前进度：**第 7 周 · RAG 工程化**（结构化父子分块 → 向量 + BM25 双路召回 → RRF 融合 →
-共识门控 → 可选 cross-encoder 重排 → 父块上下文预算 → 基于文档回答并给出引用）。
-W1–W7 前后端同周同步，接口契约以 `app/schemas.py` + 前端 `docs/api-mapping.md` 为唯一事实来源。
+当前进度：**第 8 周 · Function Calling**（裸 SDK 手写工具调用循环：模型产出 tool_calls →
+白名单 + Pydantic 校验 → 服务端执行 → role=tool 回灌 → 再决策；含 5 个工具与最小对话滑窗）。
+W1–W8 前后端同周同步，接口契约以 `app/schemas.py` + 前端 `docs/api-mapping.md` 为唯一事实来源。
+W7 及以前的检索管线见「RAG 检索管线」，本周新增能力见「工具 Agent（W8）」。
 
 > 每周的踩坑与「为什么」写在 [`WEEK4-NOTES`](WEEK4-NOTES.md) / [`WEEK5-NOTES`](WEEK5-NOTES.md) /
 > [`WEEK6-NOTES`](WEEK6-NOTES.md) / [`WEEK7-NOTES`](WEEK7-NOTES.md)，本文只放「现在是什么」。
@@ -23,7 +24,7 @@ W1–W7 前后端同周同步，接口契约以 `app/schemas.py` + 前端 `docs/
 - **重排**：`BAAI/bge-reranker-v2-m3`（cross-encoder，惰性加载，默认关）
 - **文档解析**：pymupdf（PDF）/ python-docx（docx），为 W10 文件上传铺路
 - Postgres 18（本地 Docker Compose）；测试用临时文件 SQLite
-- ruff（lint）、pytest（当前 **134 个测试全绿**，假 LLM / 假向量库，离线零费用）
+- ruff（lint）、pytest（当前 **150 个测试全绿**，假 LLM / 假向量库 / 假工具客户端，离线零费用）
 
 ## 目录结构
 
@@ -242,7 +243,7 @@ W6 加 `documents.status` 时踩过：SQLite 不支持在线加约束，迁移�
 export UV_CACHE_DIR="$PWD/.uv-cache"
 uv run ruff check .          # lint（line-length=100）
 uv run ruff format .         # 格式化
-uv run pytest                # 134 个测试，临时 SQLite + 依赖覆盖，假 LLM / 假向量库
+uv run pytest                # 150 个测试，临时 SQLite + 依赖覆盖，假 LLM / 假向量库 / 假工具客户端
 ```
 
 沙箱环境下 pytest 默认临时目录可能误报 `FileExistsError`，可指定
@@ -291,16 +292,43 @@ uv run pytest                # 134 个测试，临时 SQLite + 依赖覆盖，�
 - [x] sources 带 section/char_start/distance/keyword_score/rrf_score；前端修复 `null.toFixed` 白屏
 - [x] 前端工程 TS → JavaScript/JSX 改写；**134 个测试全过**，ruff 干净
 
+## 第 8 周 · 工具 Agent（Function Calling）
+
+| 方法 | 路径 | 请求 | 响应 |
+|---|---|---|---|
+| POST | `/agent/chat` | `message` + 可选 `history`(≤20) + `max_iterations`(1~10) | `answer` + `steps[]` + `iterations` + token 用量 + `truncated` |
+
+本周交付（踩坑与「为什么」见 [`WEEK8-NOTES`](WEEK8-NOTES.md)）：
+
+- [x] 裸 SDK 手写完整工具循环：tool_calls → 校验 → 执行 → `role=tool` 回灌 → 再决策，支持多工具串联
+- [x] 5 个工具：`calculator`（AST 白名单求值，不用 eval）、`get_weather`（确定性模拟）、
+  `list_my_documents` / `get_document`（沿用 crud 属主隔离）、
+  `search_knowledge_base`（复用 W7 混合检索，只检索不生成）
+- [x] 零信任：白名单 + Pydantic 校验；坏 JSON / 错参数 / 未知工具 / 工具异常一律结构化回灌，不抛 500
+- [x] 身份服务端注入（`ToolContext`），系统提示标注检索片段为不可信数据；注入实验无法越权
+- [x] `MAX_ITERATIONS=6` 熔断；最小对话滑窗按「轮次组」裁剪，不拆散 tool_calls 与回执
+- [x] 前端 `features/tools/` 工具过程卡片；**150 个测试全过**（W7 134 + 本周 16），ruff 干净
+
+新增模块：`services/tools.py`（说明书 / 白名单 / 执行）、`services/tool_client.py`
+（裸 AsyncOpenAI + tools 参数）、`services/tool_loop.py`（循环 + 滑窗）、
+`api/routes/agent.py`。W5 的 `LLMClient` 与 134 个旧测试一行未改——新开一个 Protocol
++ 新依赖，靠 `dependency_overrides` 换假件。
+
+> 本周全部用 `FakeToolCallingLLM` 跑通逻辑，**未打真实 LLM**（需 key 且需本人在场确认）。
+> 真实 Function Calling 冒烟留到下次在场时补。
+
 ## 下一步与已登记的债
 
-**W8 · Function Calling**：裸 SDK 手写完整工具调用循环（tool_calls → 执行 → role=tool 回灌 →
-再决策），工具参数零信任校验、迭代次数熔断、RAG 检索封装成工具；按 10-22 计划调整，
-**最小对话滑窗**从 W11 前移到 W8 一起做。
+**W9 · LangGraph 1.x Agent**：把本周手写循环升级为显式状态图（节点/边/checkpoint），
+危险操作人机审批回路；按 10-22 计划调整，另加半天必修的 MCP 工具接入
+（FastMCP 包一个 `search_knowledge_base`，用 langchain-mcp-adapters 消费）。
 
 | 债务 | 排期 | 说明 |
 |---|---|---|
+| 多工具并发执行 | W9+ | 本周因共用同一个 AsyncSession 而串行；拆独立只读 session 后再用 gather |
+| 有副作用工具的人机确认（`interrupt`） | W9 | 本周的工具全部只读 |
 | ingest 同步执行、大文档一直 processing | W10 | 改 FastAPI BackgroundTasks 真异步闭环；W12 换 ARQ |
-| 文件上传 + 前端多轮/流式 UI | W10 | doc_loader 已就绪；SSE 手写 fetch + ReadableStream |
+| 文件上传 + 前端多轮/流式 UI、SSE 逐帧推送工具过程 | W10 | doc_loader 已就绪；SSE 手写 fetch + ReadableStream |
 | 流式失败悬挂消息落库、消费 `include_usage` | W10 | 与前端联调同批改 |
 | Chroma → pgvector 迁移、eval 进 CI、Langfuse tracing | W11 | 用 W7 eval 集做召回回归 |
 | PG 版本统一 18 / `pgvector:pg18`、ARQ、Docker、公网部署 | W12 | 北极星：公网可访问 + 2–3 个真人试用 |

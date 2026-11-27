@@ -131,3 +131,22 @@
 - **W10 SSE**：新增 `src/api/sse.js`，手写 `fetch + ReadableStream`，
   事件契约 `meta/token/sources/tool/interrupt/error/done` 与课程文档逐字对齐。
   详见 `src/features/README.md`。
+
+## 5. W8 工具 Agent 契约（`src/api/tools.js`）
+
+| 方法 | 路径 | 请求体 | 成功响应 | 失败 |
+|---|---|---|---|---|
+| POST | `/agent/chat` | `{message:1..4000, history?:[{role,content}]≤20, max_iterations?:1..10}` | 200 `AgentChatOut` | 401 / 422 / LLM 错误 |
+
+- `AgentChatOut = {answer, steps:[{iteration,name,arguments,result,ok}], iterations,
+  prompt_tokens, completion_tokens, model, truncated}`。
+- `steps[].arguments` 是模型给出的**原始 JSON 字符串**（可能是坏 JSON / 错类型，故意不解析，
+  便于观察故障注入）；`steps[].result` 是回灌给模型的结果，失败时形如
+  `{"error":"invalid_args|invalid_json|unknown_tool|tool_failed","detail":...}`，
+  此时 `ok=false`，但 HTTP 仍是 200——工具失败不该变成用户可见的 500。
+- `truncated=true` 表示达到 `max_iterations` 被熔断，`answer` 是兜底话术。
+- 前端**不传** `user_id` / `role`：属主身份只由服务端从 JWT 注入；模型参数里塞的
+  身份字段会被 Pydantic 静默丢弃。`history` 只收 `user`/`assistant`，system 由服务端注入。
+- 工具白名单：`calculator` / `get_weather`（模拟数据）/ `list_my_documents` /
+  `get_document` / `search_knowledge_base`。本周 steps 一次性返回（非流式），
+  W10 再改成 SSE 逐帧推送。

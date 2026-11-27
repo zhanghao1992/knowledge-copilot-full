@@ -15,10 +15,68 @@ conftest 用 dependency_overrides 把 get_llm_client 换成返回本类，路由
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from typing import Any
 
 from pydantic import BaseModel
 
 from app.services.llm import ChatResult
+from app.services.tool_client import ToolCall, ToolLLMResult
+
+
+def tool_call(
+    id: str = "call_1", name: str = "calculator", arguments: str = '{"expression":"234*567"}'
+) -> ToolCall:
+    """构造一条模型产出的工具调用意图（W8 测试用）。"""
+
+    return ToolCall(id=id, name=name, arguments=arguments)
+
+
+def tool_result(
+    content: str = "", calls: list[ToolCall] | None = None, **kwargs: Any
+) -> ToolLLMResult:
+    """构造一次带 tools 的假响应；没给 calls 就是「模型给出最终答案」。"""
+
+    defaults = {
+        "content": content,
+        "tool_calls": calls or [],
+        "prompt_tokens": 10,
+        "completion_tokens": 5,
+        "model": "fake-tool-model",
+    }
+    defaults.update(kwargs)
+    return ToolLLMResult(**defaults)
+
+
+class FakeToolCallingLLM:
+    """W8 工具循环的假 LLM：按脚本逐次返回 tool_calls 或最终答案。
+
+    和 FakeLLMClient 同样的替身思路（Protocol 鸭子类型 + 确定性 + 零网络），
+    额外记录每轮收到的 messages / tools / temperature，用来断言：
+    ① assistant(tool_calls) 有没有先加回历史；② role=tool 回执的 id 是否对齐；
+    ③ 工具说明书是否每次都带上；④ 滑窗是否切坏了协议配对。
+    """
+
+    def __init__(self, responses: list[ToolLLMResult] | None = None) -> None:
+        self.responses = list(responses or [])
+        self.calls: list[list[dict[str, Any]]] = []
+        self.tools_seen: list[list[dict[str, Any]]] = []
+        self.temperatures: list[float] = []
+
+    async def chat_with_tools(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        temperature: float = 0.0,
+    ) -> ToolLLMResult:
+        """弹出下一条编排好的响应；脚本用尽后默认返回最终答案（防死循环）。"""
+
+        self.calls.append([dict(m) for m in messages])
+        self.tools_seen.append(tools)
+        self.temperatures.append(temperature)
+        if self.responses:
+            return self.responses.pop(0)
+        return tool_result(content="这是假模型的回答。")
 
 
 class FakeLLMClient:

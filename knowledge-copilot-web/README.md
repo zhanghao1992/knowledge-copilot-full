@@ -1,8 +1,9 @@
 # knowledge-copilot-web（知识副驾 · Web 端）
 
 [`../knowledge-copilot`](../knowledge-copilot) FastAPI 后端的配套前端，前后端**同周同步升级**。
-当前覆盖：**第 7 周 · RAG 工程化**（登录注册、JWT 鉴权、文档 CRUD、属主隔离、管理员页、
-单轮问答、多轮会话、结构化输出，加上混合检索的知识库问答页：sources 引用列表）。
+当前覆盖：**第 8 周 · Function Calling**（登录注册、JWT 鉴权、文档 CRUD、属主隔离、管理员页、
+单轮问答、多轮会话、结构化输出、混合检索的知识库问答页，加上工具 Agent 问答页：
+模型自主决定要不要调工具，答案之外展示每一步工具调用过程）。
 
 > 第 10 周课程（`../学习文档/week10-streaming-react.md`）会在本工程上演进：
 > SSE 流式问答、打字机渲染、AbortController 中断、Agent 过程可视化——本工程已为此预留位置（见 `src/features/README.md`）。
@@ -82,6 +83,7 @@ src/
   features/
     llm-chat/             # W5：单轮问答 / 多轮会话 / 结构化输出（见 features/README.md）
     rag/                  # W6/W7：知识库问答（混合检索 + sources）
+    tools/                # W8：工具 Agent 问答 + 每一步工具调用过程卡片
   # 后续周次功能落点（features/README.md 里有逐周映射表）
   styles/                 # index.css 设计令牌 + app.css 布局
 ```
@@ -103,6 +105,11 @@ src/
    打字机流式在 W10。
 7. **RAG（W7）**：`/rag/ask` 返回 `answer` + `sources[]`，sources 的 `index` 与答案里的
    `[n]` 行内引用对齐；`hit_count=0` 时后端直接拒答（两路检索皆空），UI 提示资料不足。
+8. **工具 Agent（W8）**：`POST /agent/chat` 返回 `answer` + `steps[]` + `truncated`；
+   `steps[].arguments` 是模型给出的原始 JSON 字符串（可能是坏参数），`steps[].ok=false`
+   表示错误已结构化回灌给模型、HTTP 仍是 200。前端只发 `message/history/max_iterations`，
+   **不传 user_id**；history 只含 user/assistant，system 提示由服务端注入。
+   本周 steps 一次性返回（非流式），SSE 逐帧推送留到 W10。
 
 ## 质量检查
 

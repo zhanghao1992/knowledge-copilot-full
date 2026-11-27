@@ -8,10 +8,11 @@
  *   /chat                   周 5：单轮 LLM 问答（POST /chat，非流式）
  *   /conversations          周 5：多轮会话（/conversations 与消息接口）
  *   /chat/tags              周 5：结构化输出（摘要/标签/分类）
- *   /rag                    周 6：最小 RAG 问答（POST /rag/ask，文档状态 processing/ready/failed）
+ *   /rag                    周 6/7：知识库问答（POST /rag/ask，混合检索 + sources）
+ *   /tools                  周 8：工具 Agent（POST /agent/chat，模型自主决定调不调工具）
  *
  * 未来周次在这里加路由：
- *   周 7：混合检索 / eval；周 10 再把问答换成 SSE 流式
+ *   周 9：LangGraph Agent；周 10 再把问答换成 SSE 流式
  */
 
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
@@ -29,6 +30,7 @@ import ChatPage from "@/features/llm-chat/ChatPage";
 import ConversationsPage from "@/features/llm-chat/ConversationsPage";
 import TagsPage from "@/features/llm-chat/TagsPage";
 import RagPage from "@/features/rag/RagPage";
+import ToolsPage from "@/features/tools/ToolsPage";
 
 export default function App() {
   // Provider 嵌套 = 一层层向下提供能力：ToastProvider（全局轻提示）包在最外，
@@ -106,6 +108,16 @@ export default function App() {
                 <RequireAuth>
                   <AppLayout>
                     <RagPage />
+                  </AppLayout>
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/tools"
+              element={
+                <RequireAuth>
+                  <AppLayout>
+                    <ToolsPage />
                   </AppLayout>
                 </RequireAuth>
               }
