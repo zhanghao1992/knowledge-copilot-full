@@ -30,6 +30,8 @@ const API_INVENTORY = [
   { method: "POST", path: "/graph/chat", desc: "状态图 Agent（checkpoint / interrupt）", week: 9, ready: true },
   { method: "POST", path: "/graph/resume", desc: "人工审批后从断点恢复", week: 9, ready: true },
   { method: "GET", path: "/graph/state/{thread_id}", desc: "checkpoint 快照", week: 9, ready: true },
+  { method: "POST", path: "/graph/chat/stream", desc: "SSE 流式图问答（7 类事件）", week: 10, ready: true },
+  { method: "POST", path: "/graph/resume/stream", desc: "SSE 流式审批恢复（同 thread）", week: 10, ready: true },
 ];
 
 const ROADMAP = [
@@ -39,8 +41,8 @@ const ROADMAP = [
   { week: "6", title: "Embedding 与向量库", state: "done" },
   { week: "7", title: "RAG 工程化", state: "done" },
   { week: "8", title: "Function Calling / 工具", state: "done" },
-  { week: "9", title: "LangGraph Agent（当前）", state: "current" },
-  { week: "10", title: "SSE + React 全栈联调", state: "todo" },
+  { week: "9", title: "LangGraph Agent", state: "done" },
+  { week: "10", title: "SSE 全栈联调（当前）", state: "current" },
   { week: "11", title: "可观测性与评测", state: "todo" },
   { week: "12", title: "生产部署", state: "todo" },
 ];

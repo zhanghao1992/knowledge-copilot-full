@@ -1,6 +1,6 @@
 # features/ —— 后续周次功能落点
 
-当前前端覆盖到**第 9 周**（`llm-chat/`、`rag/`、`tools/`、`graph/` 已落地）。
+当前前端覆盖到**第 10 周**（`llm-chat/`、`rag/`、`tools/`、`graph/`、`stream/` 已落地）。
 后端每周长出新能力时，在这个目录按功能建模块，保持 `api/`（纯 HTTP 契约）
 与 `features/`（页面 + 交互状态机）分层，与后端 `routes/` vs `services/` 的分层呼应。
 
@@ -33,7 +33,20 @@
   「查看 checkpoint 快照」走 GET `/graph/state/{thread_id}`，显示 `next` / 消息数 / 待审动作。
 - `src/api/graph.js` 对 thread_id 做 `encodeURIComponent`：key 里含 `u1:` 冒号，
   后端会自动解码；幂等前缀由服务端保证（重复拼接会找不到断点）。
-- 本周仍非流式：steps 一次性返回，W10 再按节点逐帧推 SSE。
+- 本周仍非流式：steps 一次性返回，W10 已在 `stream/` 按节点逐帧推 SSE。
+
+### W10 `stream/`（SSE 全栈联调）
+
+- `StreamPage.jsx` → POST `/graph/chat/stream`：逐字打字机、消息状态机
+  （`idle/streaming/done/error/aborted/waiting`）、停止生成、工具过程时间线、
+  interrupt 确认卡片、引用角标、失败重试、事件流诊断面板。
+- `src/api/sseProtocol.js` 纯解析（按 `\n\n` 分帧、保留半包），`sse.js` 负责
+  `fetch + ReadableStream` IO，`stream.js` 是业务接口层；分层对应后端
+  `sse.py`（帧格式）/ `routes/stream.py`（HTTP）。
+- 安全渲染：模型输出只用文本节点，React 默认转义 HTML；不用
+  `dangerouslySetInnerHTML` / `rehype-raw`（课程坑 7）。
+- `scripts/check-sse-protocol.mjs`（`npm run check:sse`）把 11 种切块大小的
+  半包回归固化下来，改分帧逻辑一键复验。
 
 ## 预定结构（随课程推进逐周创建）
 
@@ -43,20 +56,24 @@
 | W6/W7 ✅ | `features/rag/` | embedding + 向量库 + 混合检索 | 已完成：RAG 问答 + sources；文件上传/状态轮询留 W10 |
 | W8 ✅ | `features/tools/` | function calling | 已完成：工具 Agent 问答 + steps 过程卡片 + history 滑窗演示 |
 | W9 ✅ | `features/graph/` | LangGraph 状态图 + checkpoint | 已完成：节点时间线 / interrupt 审批 / 快照（见上） |
-| W10 | `features/chat/` | `/chat/stream` SSE | **本周重头戏**，见下 |
+| W10 ✅ | `features/stream/` | `/graph/chat/stream` SSE | 已落地：打字机 / 停止 / 时间线 / 审批卡片（见上） |
 | W11 | `features/observability/` | metrics/eval | token 用量、trace 展示 |
 | W12 | 部署 | — | 环境变量、产物、httpOnly cookie 升级评估 |
 
-## W10 SSE 的落点（课程已规定手写实现）
+## W10 SSE 的落点（已落地，课程规定手写实现）
 
-- 新增 `src/api/sse.js`：**手写 `fetch + ReadableStream`** 解析 SSE 分帧
-  （`event:` / `data:` + 空行分隔，注意半包粘包），不用 `EventSource`
+- `src/api/sseProtocol.js` + `sse.js`：**手写 `fetch + ReadableStream`** 解析 SSE 分帧
+  （`event:` / `data:` + 空行分隔，保留残包处理半包粘包），不用 `EventSource`
   （它只支持 GET、不能带 Authorization 头），也不引第三方库。
-- 事件协议严格对齐后端：`meta / token / sources / tool / interrupt / error / done`。
-- 消息状态机：`idle / streaming / done / error / aborted`；
+- 事件协议严格对齐后端 `app/services/sse.py`：`meta / token / sources / tool / interrupt / error / done`。
+- 消息状态机：`idle / streaming / done / error / aborted / waiting`；
   `AbortController` 中断，中断信号同时让后端取消上游 LLM 调用（`request.is_disconnected()`）。
-- Markdown/代码块渲染默认**不执行原始 HTML**（模型输出不可信，防 XSS）。
-- 危险操作确认卡片已在 W9 的 `features/graph/` 落地，W10 改成 SSE 帧驱动的同对话 resume。
+- 模型输出默认**不执行原始 HTML**（React 文本节点自动转义，防 XSS）；
+  react-markdown 富文本渲染按「零 UI 库」约定登记为选做。
+- 危险操作确认卡片在 W9 的 `features/graph/` 落地，W10 已改成 `event: interrupt`
+  帧驱动、复用原 thread_id 的 `/graph/resume/stream` 同对话恢复。
+- 还没做：文档拖拽上传 + processing/ready/failed 轮询、BackgroundTasks 真异步、
+  多会话草稿保留、长对话上翻不强制吸底。
 
 ## 同步步骤速查（每周做后端时）
 

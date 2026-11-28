@@ -1,12 +1,13 @@
 # knowledge-copilot-web（知识副驾 · Web 端）
 
 [`../knowledge-copilot`](../knowledge-copilot) FastAPI 后端的配套前端，前后端**同周同步升级**。
-当前覆盖：**第 9 周 · LangGraph 图编排**（登录注册、JWT 鉴权、文档 CRUD、属主隔离、管理员页、
-单轮问答、多轮会话、结构化输出、混合检索的知识库问答页、W8 工具 Agent 过程卡片，
-加上 W9 图编排页：节点执行时间线、interrupt 人工审批卡片、checkpoint 快照查看）。
+当前覆盖：**第 10 周 · SSE 全栈联调（进行中）**（登录注册、JWT 鉴权、文档 CRUD、
+属主隔离、管理员页、单轮问答、多轮会话、结构化输出、混合检索知识库问答、
+W8 工具 Agent、W9 图编排，加上本周的流式问答页：手写 `fetch + ReadableStream`
+逐帧分帧、打字机、停止生成、工具过程时间线、interrupt 确认卡片、引用角标、失败重试）。
 
-> 第 10 周课程（`../学习文档/week10-streaming-react.md`）会在本工程上演进：
-> SSE 流式问答、打字机渲染、AbortController 中断、Agent 过程可视化——本工程已为此预留位置（见 `src/features/README.md`）。
+> 本周课程见 `../学习文档/week10-streaming-react.md`，实现细节与三条真机记录见
+> 后端 `WEEK10-NOTES.md`。文档上传 / 状态轮询、Markdown 富文本渲染留到 W10 后半轮。
 
 ## 技术栈
 
@@ -14,8 +15,9 @@
   后端 Pydantic schema 是接口形状的唯一事实来源（见 `docs/api-mapping.md`）
 - Vite 7（开发代理 `/api → 127.0.0.1:8001`）
 - React Router 6
-- **零 UI 框架 / 零 HTTP 库**：手写 fetch 客户端 + CSS 变量设计令牌，
-  和后端教学风格保持一致——每一层都能读懂，第 10 周手写 SSE 时只需要再加一个 `sse.js`。
+- **零 UI 框架 / 零 HTTP 库 / 零 SSE 库**：手写 fetch 客户端 + CSS 变量设计令牌，
+  W10 又手写了 `sseProtocol.js`（纯分帧）+ `sse.js`（fetch + ReadableStream IO），
+  不用 EventSource（只支持 GET、不能带 Authorization 头），每一层都能读懂。
 
 ## 快速开始
 
@@ -63,10 +65,13 @@ src/
     client.js             # fetch 封装：Bearer 注入、统一错误、401 全局登出
                           # （接口形状对照后端 schemas.py，见 docs/api-mapping.md）
     auth.js documents.js admin.js echo.js health.js
-    chat.js               # W5：/chat、/chat/tags、/conversations（非流式；SSE 在 W10）
+    chat.js               # W5：/chat、/chat/tags、/conversations（含两个老格式 SSE 端点）
     rag.js                # W6/W7：/rag/ask（answer + sources 引用）
     tools.js              # W8：/agent/chat（工具循环 steps）
     graph.js              # W9：/graph/chat、/graph/resume、/graph/state/{thread_id}
+    sseProtocol.js        # W10：SSE 纯解析（按 \n\n 分帧、保留半包，零环境依赖）
+    sse.js                # W10：fetch + ReadableStream 手写流式客户端（POST + Bearer + abort）
+    stream.js             # W10：/graph/chat/stream、/graph/resume/stream 业务接口
   auth/
     AuthContext.jsx       # 登录态：token 持久化 + /auth/me hydrate + RBAC 判断
   components/
@@ -87,6 +92,9 @@ src/
     rag/                  # W6/W7：知识库问答（混合检索 + sources）
     tools/                # W8：工具 Agent 问答 + 每一步工具调用过程卡片
     graph/                # W9：图编排问答 + 节点时间线 / 审批卡片 / 快照
+    stream/               # W10：SSE 流式问答（打字机 / 停止 / 时间线 / 审批卡片）
+  scripts/
+    check-sse-protocol.mjs # W10：半包/粘包回归（11 种切块大小，零依赖）
   # 后续周次功能落点（features/README.md 里有逐周映射表）
   styles/                 # index.css 设计令牌 + app.css 布局
 ```
@@ -112,7 +120,7 @@ src/
    `steps[].arguments` 是模型给出的原始 JSON 字符串（可能是坏参数），`steps[].ok=false`
    表示错误已结构化回灌给模型、HTTP 仍是 200。前端只发 `message/history/max_iterations`，
    **不传 user_id**；history 只含 user/assistant，system 提示由服务端注入。
-   本周 steps 一次性返回（非流式），SSE 逐帧推送留到 W10。
+   本页面 steps 一次性返回（非流式）；W10 已在 `/stream` 页用 SSE 逐帧推送。
 9. **图编排（W9）**：`POST /graph/chat` 返回 `thread_id` + `status`（done / interrupted）
    + `steps[]`（节点级 `iteration/node/detail`）。`thread_id` 是 checkpoint 主键，
    前端原样保存并在续接、审批、查快照时原样带回；后端自动加 `u{用户id}:` 前缀做属主隔离，
@@ -121,11 +129,19 @@ src/
    送 `approved` / `denied`；没有待审批点时后端回 400 `no_pending_interrupt`。
    `GET /graph/state/{thread_id}` 返回 `next[] / iterations / messages / pending_action`，
    页面用它展示「图停在哪」。前端依然不传 `user_id`。
+10. **SSE 流式（W10）**：`POST /graph/chat/stream` / `resume/stream` 返回
+    `text/event-stream`，7 类事件 `meta / token / sources / tool / interrupt / error / done`，
+    每帧 `event: X\ndata: {单行 JSON}\n\n`。**流开始后 HTTP 状态码已定**，上游错误只能
+    是 `event: error`；`done.finish_reason === "error"` 时前端才给「重试」。
+    `meta.thread_id` 必须保存，`interrupt` 卡片 resume 时原样带回（换 id 找不到断点）。
+    点「停止生成」用 `AbortController.abort()`，后端 `request.is_disconnected()` 会
+    取消上游模型调用。模型输出一律文本节点渲染，不用 `dangerouslySetInnerHTML`。
 
 ## 质量检查
 
 ```bash
 npm run build         # 生产构建到 dist/（无 TS 编译步骤，vite 直接打包 JSX）
+npm run check:sse     # SSE 分帧回归：13 组（半包/粘包/CRLF/心跳/坏帧）
 npm run preview       # 本地预览构建产物
 ```
 

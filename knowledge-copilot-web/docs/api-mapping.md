@@ -125,12 +125,13 @@
 ## 4. 周次演进时的改法（预告）
 
 - **W5 LLM**（已完成）：`src/api/chat.js` + `src/features/llm-chat/` 三个页面；
-  非流式先行，错误走统一错误体；SSE 留到 W10。
+  非流式先行，错误走统一错误体（W5 另有两个老格式 SSE 端点，见第 1 节）。
 - **W6 上传**：后端若用 multipart，client 需新增 `postForm`（FormData 不设 Content-Type）；
   异步任务状态建议复用 `badge` 语义：`processing`(warning) / `ready`(success) / `failed`(danger)。
-- **W10 SSE**：新增 `src/api/sse.js`，手写 `fetch + ReadableStream`，
-  事件契约 `meta/token/sources/tool/interrupt/error/done` 与课程文档逐字对齐。
-  详见 `src/features/README.md`。
+- **W10 SSE**（已落地）：`src/api/sseProtocol.js`（纯分帧）+ `sse.js`（手写
+  `fetch + ReadableStream`）+ `stream.js`，事件契约
+  `meta/token/sources/tool/interrupt/error/done` 见第 7 节。
+  `npm run check:sse` 固化半包回归；`src/features/stream/` 是联调页。
 
 ## 5. W8 工具 Agent 契约（`src/api/tools.js`）
 
@@ -148,8 +149,8 @@
 - 前端**不传** `user_id` / `role`：属主身份只由服务端从 JWT 注入；模型参数里塞的
   身份字段会被 Pydantic 静默丢弃。`history` 只收 `user`/`assistant`，system 由服务端注入。
 - 工具白名单：`calculator` / `get_weather`（模拟数据）/ `list_my_documents` /
-  `get_document` / `search_knowledge_base`。本周 steps 一次性返回（非流式），
-  W10 再改成 SSE 逐帧推送。
+  `get_document` / `search_knowledge_base`。本页面 steps 一次性返回（非流式），
+  W10 的 `/stream` 已改成 SSE 逐帧推送（见第 7 节）。
 
 ## 6. W9 图编排契约（`src/api/graph.js`）
 
@@ -172,3 +173,32 @@
   只有 `resume(decision="approved")` 之后服务端才按 JWT 身份执行删除。
 - `error` 非空（如 `recursion_limit` / 模型异常）时 HTTP 仍是 200，属「可解释的降级」，
   不是 500；前端按普通结果展示。前端不传 `user_id` / `role`。
+
+## 7. W10 SSE 流式契约（`src/api/sse.js` + `sseProtocol.js` + `stream.js`）
+
+| 方法 | 路径 | 请求 | 成功响应 | 失败 |
+|---|---|---|---|---|
+| POST | `/graph/chat/stream` | 同 `/graph/chat` | 200 `text/event-stream` | 401 / 422（响应头之前） |
+| POST | `/graph/resume/stream` | 同 `/graph/resume` | 200 `text/event-stream` | 400 `no_pending_interrupt` / 401 / 422 |
+
+帧格式：每帧 `event: <name>\ndata: <单行 JSON>\n\n`，中文不转义，恒单行 data。
+响应头带 `Cache-Control: no-cache` / `Connection: keep-alive` / `X-Accel-Buffering: no`。
+
+| 事件 | data | 前端处理 |
+|---|---|---|
+| `meta` | `{thread_id, model, resumed}` | **先存 thread_id**，后面 interrupt 卡片靠它 resume |
+| `token` | `{delta}` | 函数式 setState 追加，避免闭包旧值丢字 |
+| `sources` | `{sources:[{index,doc_title,section,snippet}]}` | 引用角标 |
+| `tool` | `{node,status,iteration,tool?,detail?}` | 时间线；按 `(node,iteration,status,tool)` 去重 |
+| `interrupt` | `{type,title,action,thread_id}` | 弹确认卡片，状态标 waiting |
+| `error` | `{code,message}` | 状态标 error + 重试按钮（HTTP 仍是 200） |
+| `done` | `{finish_reason,usage,iterations,steps}` | `stop/interrupted/error` 决定最终状态 |
+
+- **流式开始后不能改状态码**：200 头已发出，所有上游异常只能走 `event: error`。
+  发生在响应头之前的 401 / 422 / `no_pending_interrupt` 仍走标准错误信封。
+- 半包/粘包：前端按 `\n\n` 切分、保留残片到 buffer，`TextDecoder` 用
+  `{stream:true}` 防汉字被拆成乱码；`npm run check:sse` 固化 13 组回归。
+- 去重原因：LangGraph 从 checkpoint 恢复时会**重放已跑过的节点**，
+  `confirm` 的 `running` 事件在 resume 时会再来一次，不去重时间线会重复显示。
+- 安全：模型输出不可信，一律 `{text}` 文本节点渲染，不用 `dangerouslySetInnerHTML`
+  / `rehype-raw`；`thread_id` 仍由服务端加 `u{用户id}:` 前缀隔离。

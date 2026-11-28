@@ -18,7 +18,7 @@
 
 // import.meta.env 是 Vite 注入的环境变量；?? 保证没配置时退回到相对路径 /api/v1，
 // 开发期由 vite.config 的 proxy 把 /api 转发到本地 8000，避免跨域。
-const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "/api/v1";
+export const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "/api/v1";
 
 /**
  * 当前内存里的 token；由 AuthProvider 通过 setToken 注入。
@@ -29,6 +29,16 @@ let authToken = null;
 
 export function setToken(token) {
   authToken = token;
+}
+
+/**
+ * W10：给手写 SSE 客户端读取 token。
+ * 刻意不导出 authToken 变量本身、也不让 sse.js 直接读 localStorage：
+ * token 的「唯一事实来源」仍是本模块，登录/登出换值时流式请求立刻跟着变，
+ * 避免两处状态不同步导致「页面已退出但流还带着旧 JWT」。
+ */
+export function getToken() {
+  return authToken;
 }
 
 let unauthorizedHandler = null;
@@ -46,6 +56,11 @@ export function onUnauthorized(handler) {
   return () => {
     if (unauthorizedHandler === handler) unauthorizedHandler = null;
   };
+}
+
+/** W10：让手写 SSE 客户端在收到 401 时也能触发同一套全局登出。 */
+export function notifyUnauthorized() {
+  unauthorizedHandler?.();
 }
 
 // 自定义错误类型：页面里用 err instanceof ApiError 区分「后端有明确响应的错误」

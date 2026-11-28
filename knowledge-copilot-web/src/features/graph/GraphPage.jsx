@@ -11,7 +11,8 @@
  * 3. 「查看 checkpoint 快照」直接读 /graph/state，看到图停在哪（next）、消息数、待审动作。
  *
  * 安全：前端只发 message / thread_id / 开关，不传 user_id；删除只在服务端批准之后执行。
- * 本周仍非流式，SSE 逐帧推 steps 是 W10 的事。
+ * 本页保持非流式（一次拿全 steps），用于和 W10 的 /stream 流式页做对照；
+ * 那边的 token / tool / interrupt 都是逐帧 SSE 推来的。
  */
 
 import { useState } from "react";
