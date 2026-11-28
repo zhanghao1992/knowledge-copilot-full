@@ -103,8 +103,14 @@ class LLMClient(Protocol):
         *,
         temperature: float = 0.3,
         max_tokens: int | None = None,
+        usage_sink: dict[str, int] | None = None,
     ) -> AsyncIterator[str]:
-        """逐块产出回答文本（SSE 打字机效果用）；每个 yield 是一个增量片段。"""
+        """逐块产出回答文本（SSE 打字机效果用）；每个 yield 是一个增量片段。
+
+        usage_sink 是调用方传入的可变 dict：流式收尾那条带 usage 的 chunk
+        会把真实 token 数写进去。生成器没法「返回」第二个值，用出参是最轻的
+        做法；不传就完全不影响旧的 SSE 调用方。
+        """
         ...
 
     async def structured(self, content: str, schema: type[BaseModel]) -> BaseModel:
@@ -204,6 +210,7 @@ class OpenAILLMClient:
         *,
         temperature: float = 0.3,
         max_tokens: int | None = None,
+        usage_sink: dict[str, int] | None = None,
     ) -> AsyncIterator[str]:
         """异步生成器：逐块 yield 增量文本，供 SSE 直接转发给前端。
 
@@ -226,8 +233,15 @@ class OpenAILLMClient:
             kwargs["max_tokens"] = max_tokens
         stream = await self._client.chat.completions.create(**kwargs)
         async for chunk in stream:
+            # W10 后半轮：真正把 include_usage 换来的最后一帧用起来。
+            # 这条 chunk 的 choices 通常是空列表，以前被直接 continue 丢掉了，
+            # 导致多轮流式落库只能写 tiktoken 估算值（不是计费依据）。
+            usage = getattr(chunk, "usage", None)
+            if usage_sink is not None and usage is not None:
+                usage_sink["prompt_tokens"] = usage.prompt_tokens or 0
+                usage_sink["completion_tokens"] = usage.completion_tokens or 0
             if not chunk.choices:
-                continue  # 带 usage 的收尾 chunk 往往 choices 为空
+                continue
             delta = chunk.choices[0].delta
             if delta and delta.content:
                 yield delta.content

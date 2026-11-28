@@ -4,9 +4,12 @@ AI 全栈 12 周学习的主线项目：一个「喂文档就能问答」的 RAG
 每周往上长一层，路线见上层目录 [`../学习文档/README.md`](../学习文档/README.md)，
 配套前端见 [`../knowledge-copilot-web/README.md`](../knowledge-copilot-web/README.md)。
 
-当前进度：**第 10 周 · SSE 全栈联调（进行中）**（统一事件协议 → 流式状态图 →
-前端手写 `fetch + ReadableStream` 分帧 → 打字机 / 停止 / 工具时间线 / interrupt 卡片）。
-本周新增能力见「第 10 周 · SSE 流式图问答」；文档上传与 BackgroundTasks 真异步留到后半轮。
+当前进度：**第 10 周 · SSE 全栈联调 + 异步文档上传（主体完成）**（统一事件协议 →
+流式状态图 → 前端手写 `fetch + ReadableStream` 分帧 → 打字机 / 停止 / 工具时间线 /
+interrupt 卡片；后半轮又有 multipart 拖拽上传 → 202 → BackgroundTasks 真异步索引 →
+`processing/ready/failed` 轮询，以及流式悬挂消息清理与真实 usage 落库）。
+本周细节见「第 10 周 · SSE 流式图问答」与 [`WEEK10-NOTES`](WEEK10-NOTES.md)；
+仅剩真实 LLM 的流式冒烟（需 key 且本人在场）。
 
 上一周：**第 9 周 · LangGraph 图编排**（显式状态图替代 W8 手写循环：节点/条件边 →
 checkpoint 持久化 → interrupt 人机审批 → 从断点 resume；另完成 MCP 半天必修）。
@@ -60,13 +63,13 @@ app/
     embedding.py          #   W6：本地 bge，同步 CPU 推理用 to_thread 不堵事件循环
     vector_store.py       #   W6：Chroma 持久化 + 内存实现（测试用）
     chunking.py           #   W6/W7：字符滑窗 → 结构化父子块（#/## 标题切节）
-    ingest_service.py     #   W6/W7：离线段，切块 → embedding → 两套索引（幂等 reindex）
+    ingest_service.py     #   W6/W7：切块 → embedding → 两套索引；W10 加后台任务状态机
     keyword_index.py      #   W7：BM25Okapi + jieba、按 owner 文档数自适应下限
     retrieval.py          #   W7：相关性过滤、RRF 融合、两路共识门控
     rerank.py             #   W7：cross-encoder 重排（开关控制，默认关）
     query_rewrite.py      #   W7：追问改写成自包含问题，失败静默回退
     context_budget.py     #   W7：先丢最不相关父块，再句子级压缩
-    doc_loader.py         #   W7：md/txt/PDF/docx 解析（W10 上传用）
+    doc_loader.py         #   W7：md/txt/PDF/docx 解析（W10 文件上传已接入）
     rag_service.py        #   W6/W7：在线段，双路召回 → 去重到父节 → 拼 prompt → LLM
     tools.py              #   W8：工具说明书 / Pydantic 白名单 / 执行（身份注入）
     tool_client.py        #   W8：裸 AsyncOpenAI + tools 参数（ToolCallingLLM）
@@ -94,7 +97,9 @@ compose.yml               # 本地 Postgres（宿主 5432 → 容器 5432），�
 
 - `users`：id、email（唯一）、name、hashed_password、role（`user`/`admin`）、created_at
 - `documents`：id、title、content、owner_id（→ users.id，`ON DELETE CASCADE`）、
-  **status**（`processing`/`ready`/`failed`，Enum + 显式 CHECK 双约束）、created_at
+  **status**（`processing`/`ready`/`failed`，Enum + 显式 CHECK 双约束）、
+  **index_progress / chunk_count / index_error / source_filename**（W10 后半轮
+  异步索引进度与结果，迁移 `c4f1a7e93d28`，batch 模式兼容 SQLite/PostgreSQL）、created_at
 - `conversations`：id、title、user_id（→ users.id，CASCADE）、created_at
 - `messages`：id、conversation_id（CASCADE）、role、content、prompt_tokens、completion_tokens、created_at
 - 关系库之外还有两套独立存储：Chroma 向量库（`./chroma_db`）与 BM25 语料
@@ -111,8 +116,11 @@ compose.yml               # 本地 Postgres（宿主 5432 → 容器 5432），�
 | POST | `/auth/register` | 注册（邮箱密码，慢哈希存库） | 201 / 409 / 422 |
 | POST | `/auth/login` | 登录返回 JWT（邮箱不存在/密码错统一 401 防枚举） | 200 / 401 |
 | GET | `/auth/me` | 当前登录用户 | 200 / 401 |
-| GET | `/documents` | 我的文档分页（`Page[DocumentOut]`，响应含 status） | 200 / 401 |
-| POST | `/documents` | 建文档并**同步建索引**（owner 取自 token，body 的 owner_id 被忽略） | 201 / 401 |
+| GET | `/documents` | 我的文档分页（`Page[DocumentOut]`，响应含 status / index_progress） | 200 / 401 |
+| POST | `/documents` | 粘贴正文建文档并**同步建索引**（W4 契约保留，owner 取自 token） | 201 / 401 |
+| POST | `/documents/upload` | multipart 文件（md/txt/pdf/docx ≤10 MB）→ **202** 占位行 → 后台异步索引 | 202 / 413 / 415 |
+| GET | `/documents/{id}/status` | 轮询进度：`terminal` 收敛、`poll_after_ms` 建议间隔，不返回正文 | 200 / 404 |
+| POST | `/documents/{id}/reindex` | 索引失败后重新排队；正文为空回 400 `document_empty` | 202 / 400 / 404 |
 | GET/PATCH/DELETE | `/documents/{id}` | 属主内 CRUD；PATCH 改正文会 reindex，DELETE 清索引；越权统一 **404** | 200/204/404 |
 | GET | `/admin/users` | 全部用户 + 文档数，仅 admin | 200 / 403 |
 
@@ -190,7 +198,10 @@ BM25 语料也按 owner 分库，不是「查完再过滤」。
   小 eval 集 Recall 已到 1.0，开关由数字决定何时开（`APP_RERANK_ENABLED=false`）。
 - **换 embedding 模型必须全量 reindex**：向量空间不同，新旧向量不能共库检索；
   W11 迁 pgvector 时用 W7 的 eval 集做回归。
-- **目前 ingest 同步执行**：上传大文档会慢且一直 processing；W10 改 BackgroundTasks 真异步，W12 上 ARQ。
+- **文件上传已改 BackgroundTasks 真异步**（W10 后半轮）：202 立刻返回，解析 /
+  切块 / embedding 在独立短事务里跑，进度写 `index_progress`，失败写 `index_error`
+  并置 `failed`；`POST /documents`（粘贴正文）保留 W4 的同步索引契约，两者并存。
+  W12 换 ARQ 做可重试、可跨进程的队列。
 
 评估基线（`scripts/eval_rag.py`，17 条黄金问答，纯检索、不调 LLM、秒级零成本）：
 
@@ -376,9 +387,9 @@ uv run pytest                # 194 个测试，临时 SQLite + 依赖覆盖，�
 checkpoint 落 `./.checkpoints/graph.db`（已 gitignore）；W8 的 `LLMClient` / `ToolCallingLLM`
 与 150 个旧测试一行未改，图只换编排、不换工具执行与安全边界。
 
-## 第 10 周 · SSE 流式图问答（进行中）
+## 第 10 周 · SSE 流式图问答 + 异步文档上传（主体完成）
 
-本周交付（三条真机记录见 [`WEEK10-NOTES`](WEEK10-NOTES.md)）：
+前半轮交付（三条真机记录见 [`WEEK10-NOTES`](WEEK10-NOTES.md)）：
 
 - [x] `services/sse.py` 定义 7 类事件帧；`routes/stream.py` 两个流式端点 + 防代理缓冲响应头
 - [x] `services/tool_stream.py` 流式工具客户端：`tool_calls.arguments` 分片按 `index` 累积、
@@ -387,21 +398,36 @@ checkpoint 落 `./.checkpoints/graph.db`（已 gitignore）；W8 的 `LLMClient`
 - [x] 前端 `api/sseProtocol.js`（纯解析）/ `sse.js`（IO）/ `stream.js`、`features/stream/`
   打字机 / 停止生成 / 工具时间线 / interrupt 卡片 / 引用角标 / 失败重试
 - [x] `npm run check:sse` 固化半包回归（11 种切块大小 + 半包补齐 + CRLF 等 13 组）
-- [x] **194 个测试全过**（173 + 21），ruff 干净，vite build 65 模块通过
+
+后半轮交付：
+
+- [x] **BackgroundTasks 真异步 ingest**：新增 `POST /documents/upload`（multipart，
+  md/txt/PDF/docx ≤10 MB）→ 202 `DocumentAcceptedOut`；`GET /documents/{id}/status`
+  轮询 `index_progress` / `terminal`；`POST /documents/{id}/reindex` 失败重试。
+  `doc_loader` 解析与 embedding 都走 `to_thread`，不堵事件循环
+- [x] 新迁移 `c4f1a7e93d28` 加 `index_progress` / `chunk_count` / `index_error` /
+  `source_filename`；`DocumentOut` 只增不减，W4 的 201 同步索引契约原样保留
+- [x] 前端文档页：拖拽 / 点击多选、XHR 上传进度、三态 badge + 进度条、
+  processing 行合并轮询、terminal 收敛、失败重建索引、卸载清 timer
+- [x] **修 W5 遗留债**：流式失败 / 断连由生成器 `finally` 删除悬挂的 user 消息；
+  正常结束消费 `include_usage` 真实 usage 落库（拿不到才回退 tiktoken 估算）
+- [x] **206 个测试全过**（194 + 12），ruff 干净，`check:sse` 13 组、
+  vite build 65 模块 / 239.49 KB（gzip 75.48 KB）
 
 ## 下一步与已登记的债
 
-**W10 后半轮**：文档拖拽上传 + processing/ready/failed 轮询、BackgroundTasks 真异步
-ingest、流式悬挂消息落库、真实 LLM 流式冒烟（需 key 且在场）。
+**W10 只剩**：真实 LLM 的流式冒烟（需 key 且本人在场；本轮全部离线假件，零费用）。
+之后进入 W11（Chroma → pgvector、eval 进 CI、Langfuse tracing）。
 
 | 债务 | 排期 | 说明 |
 |---|---|---|
 | 多工具并发执行 | W12 | 图节点仍串行；拆独立只读 session 后再用 gather |
 | ~~有副作用工具的人机确认（`interrupt`）~~ | ~~W9~~ | ✅ 已由 confirm 节点 + checkpoint 落地 |
 | MCP 接真实 W7 混合检索（当前为演示语料） | W11 | 独立进程需自建只读连接或走只读 HTTP |
-| ingest 同步执行、大文档一直 processing | W10 后半 | 改 FastAPI BackgroundTasks 真异步闭环；W12 换 ARQ |
-| 文档上传 + 状态轮询 UI | W10 后半 | doc_loader 已就绪 |
-| 流式失败悬挂消息落库、消费 `include_usage` | W10 后半 | 与前端联调同批改；流式 usage 已在 done 帧回显 |
-| react-markdown / 代码块高亮、多会话草稿 | W10 选做 | 零 UI 库约定下先做安全文本渲染 |
+| ~~ingest 同步执行、大文档一直 processing~~ | ~~W10 后半~~ | ✅ 已改 BackgroundTasks 真异步闭环；W12 换 ARQ 做可重试队列 |
+| ~~文档上传 + 状态轮询 UI~~ | ~~W10 后半~~ | ✅ 拖拽上传 + 进度 + 三态轮询已落地 |
+| ~~流式失败悬挂消息落库、消费 `include_usage`~~ | ~~W10 后半~~ | ✅ 断连/失败清悬挂 user 消息；真实 usage 落库 |
+| 真实 LLM 流式冒烟 | W10 收尾 | 需 key 且本人在场；本轮全离线假件，零费用 |
+| react-markdown / 代码块高亮、多会话草稿 | W11 选做 | 零 UI 库约定下先做安全文本渲染 |
 | Chroma → pgvector 迁移、eval 进 CI、Langfuse tracing | W11 | 用 W7 eval 集做召回回归 |
 | PG 版本统一 18 / `pgvector:pg18`、ARQ、Docker、公网部署 | W12 | 北极星：公网可访问 + 2–3 个真人试用 |

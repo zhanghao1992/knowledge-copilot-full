@@ -120,6 +120,43 @@ class DocumentOut(BaseModel):
     # 第 6 周：RAG 索引状态（processing/ready/failed）
     # Literal 在响应侧再约束一次取值，非法状态无法被序列化出去
     status: Literal["processing", "ready", "failed"]
+    # 第 10 周后半轮：异步索引的进度/结果。给默认值是为了兼容不查这些字段的
+    # 旧调用方（以及单测里手工构造的 ORM 对象），响应 shape 只增不减。
+    index_progress: int = 0
+    chunk_count: int = 0
+    index_error: str | None = None
+    source_filename: str | None = None
+
+
+class DocumentAcceptedOut(BaseModel):
+    """202 Accepted：文件已收下、行已落库，索引在后台跑，**此刻还不是 ready**。
+
+    返回 poll_url 让前端不必自己拼地址；前端拿到后立刻开始轮询状态。
+    """
+
+    id: int
+    title: str
+    status: Literal["processing", "ready", "failed"]
+    index_progress: int
+    poll_url: str
+    message: str
+
+
+class DocumentStatusOut(BaseModel):
+    """GET /documents/{id}/status 的轻量轮询响应（不返回正文，省带宽）。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    status: Literal["processing", "ready", "failed"]
+    index_progress: int
+    chunk_count: int
+    index_error: str | None = None
+    source_filename: str | None = None
+    # 终态标记：前端据此停掉 interval，避免无限轮询。
+    terminal: bool
+    # 服务端建议的下次轮询间隔（毫秒）；processing 时给 1200，终态给 0。
+    poll_after_ms: int
 
 
 # ---- 第 5 周：LLM 对话 -----------------------------------------------------

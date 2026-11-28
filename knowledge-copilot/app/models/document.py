@@ -11,6 +11,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Integer,
     String,
     Text,
     func,
@@ -61,6 +62,19 @@ class Document(Base):
         server_default=DocumentStatus.PROCESSING.value,
         default=DocumentStatus.PROCESSING,
     )
+    # 第 10 周后半轮：异步 ingest 的进度与失败原因。
+    # progress / chunk_count 用 NOT NULL + server_default='0'，旧行回填 0，
+    # 前端轮询拿到的一定是数字，不用到处判空；index_error 只有 failed 时非空。
+    # 每一步进度都在**独立短事务里提交**：未提交的改动对轮询连接不可见。
+    index_progress: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    chunk_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    index_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # 上传来源文件名（粘贴新建的文档为 None），仅用于列表展示溯源。
+    source_filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.current_timestamp()
     )

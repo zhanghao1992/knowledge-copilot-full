@@ -100,6 +100,9 @@ class FakeLLMClient:
         self.models_for_structured: list[type[BaseModel]] = []
         # 最近一次非流式调用的温度（第 6 周用来断言 RAG 低温）
         self.last_temperature: float | None = None
+        # W10 后半轮：模拟收尾 usage chunk；None 时用确定性假数字填充 sink，
+        # 测试也可直接指定 {"prompt_tokens": 123, "completion_tokens": 7}
+        self.stream_usage: dict[str, int] | None = None
 
     def _maybe_raise(self) -> None:
         if self.error is None:
@@ -153,6 +156,7 @@ class FakeLLMClient:
         *,
         temperature: float = 0.3,
         max_tokens: int | None = None,
+        usage_sink: dict[str, int] | None = None,
     ) -> AsyncIterator[str]:
         self.stream_calls.append(messages)
         self._maybe_raise()
@@ -161,6 +165,16 @@ class FakeLLMClient:
         for piece in (content[:mid], content[mid:]):
             if piece:
                 yield piece
+        # 真实客户端在文本流之后还会收到一条 choices=[] 的 usage chunk；
+        # 只有调用方传了 sink 才写，保持旧测试的形状不变
+        if usage_sink is not None:
+            usage_sink.update(
+                self.stream_usage
+                or {
+                    "prompt_tokens": 10 + len(messages),
+                    "completion_tokens": len(content),
+                }
+            )
 
     async def structured(self, content: str, schema: type[BaseModel]) -> BaseModel:
         self.models_for_structured.append(schema)

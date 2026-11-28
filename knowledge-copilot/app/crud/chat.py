@@ -5,7 +5,7 @@
   在调用方看来没有区别，统一按 404 处理（防会话 id 枚举）。
 """
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import models
@@ -83,6 +83,25 @@ async def add_message(
     await db.flush()
     await db.refresh(msg)  # 拿到 id / created_at
     return msg
+
+
+async def delete_message(
+    db: AsyncSession, conversation_id: int, message_id: int
+) -> bool:
+    """删掉一条刚插入但没等到回答的消息（流式失败/断连的悬挂消息清理）。
+
+    WHERE 同时带 conversation_id 与 message_id：即便调用方拿到了错误的 id，
+    也不会误删别的会话里的消息。属主校验在流式开流前已完成（会话 id 来自
+    get_conversation_for_user），这里不需要再查一遍用户表。
+    """
+
+    result = await db.execute(
+        delete(models.Message).where(
+            models.Message.id == message_id,
+            models.Message.conversation_id == conversation_id,
+        )
+    )
+    return result.rowcount > 0
 
 
 async def list_messages(

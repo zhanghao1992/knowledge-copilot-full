@@ -134,20 +134,25 @@ async def persist_stream_reply(
     conversation_id: int,
     content: str,
     prompt_estimate: int,
+    usage: dict[str, int] | None = None,
 ) -> Message:
-    """流结束后落库助手回答。流式通常拿不到 usage，用 tiktoken 估算（非计费依据）。
+    """流结束后落库助手回答；有真实 usage 就优先用，没有才退回本地估算。
 
-    参数：content 为前端收齐增量后回传（或服务端累积）的完整回答；
-    prompt_estimate 为提问时算好的输入估算。返回：助手消息 ORM 对象。
+    W10 后半轮把 `include_usage` 那条收尾 chunk 接到了 usage_sink 里：
+    真实 token 是计费依据，tiktoken 估算只用于上游不给 usage 时的兜底。
     """
 
+    prompt_tokens = usage["prompt_tokens"] if usage else prompt_estimate
+    completion_tokens = (
+        usage["completion_tokens"] if usage else estimate_tokens(content)
+    )
     return await crud.chat.add_message(
         db,
         conversation_id,
         "assistant",
         content,
-        prompt_tokens=prompt_estimate,
-        completion_tokens=estimate_tokens(content),
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
     )
 
 

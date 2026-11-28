@@ -17,7 +17,9 @@ token 用量（usage）随消息落库，服务端重启也不影响后续轮次
 属主隔离与会话校验同第 4 周：访问别人的 conversation 一律 404。
 """
 
+import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator
 
 from fastapi import APIRouter, Depends, Query, status
@@ -32,6 +34,7 @@ from app.models import User
 from app.services import chat_service
 from app.services.llm import LLMClient, estimate_tokens, get_llm_client
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["chat"])
 
 
@@ -226,7 +229,14 @@ async def conversation_stream(
     与非流式多轮的关键区别是**事务边界**：不能在一个请求级写事务里先 INSERT 用户消息、
     再长时间开着流（会一直占写锁，流后再写助手消息就撞锁）。所以这里先用「独立短事务」
     完成属主校验 + 存用户消息并提交，随后开 SSE 流；流正常结束后再开第二个短事务，
-    把拼好的完整回答和 token 估算落库。流式期间模型报错同样只能进 `event: error`。
+    把拼好的完整回答落库。流式期间模型报错同样只能进 `event: error`。
+
+    W10 后半轮修掉 W5 遗留的两个债：
+    1) 悬挂消息：开流前 INSERT 的 user 消息，如果流失败或客户端断连就永远没有
+       配对的 assistant 回复，历史里留半截。这里用生成器的 finally 兜底删除它
+       （前端有「重试」按钮），并用 shield 保证断连取消时清理任务不被一起取消。
+    2) 消费 include_usage：把模型流末尾的 usage chunk 收进 usage_sink，
+       落库时优先写真实 token，上游不给才退回 tiktoken 估算。
     """
     # 注意：不能在请求级共享会话（get_current_user 的 get_db）里先 INSERT 再开流，
     # 否则写事务会一直占着到流结束，流后再写助手消息就撞数据库写锁。
@@ -237,12 +247,26 @@ async def conversation_stream(
         )
     prompt_estimate = sum(estimate_tokens(m["content"]) for m in messages)
     temperature = body.temperature if body.temperature is not None else 0.3
+    # 出参式收集真实 usage：生成器只能 yield 文本，收尾 chunk 的 usage 写进这里
+    usage_sink: dict[str, int] = {}
+
+    async def discard_dangling_turn() -> None:
+        """删掉没有配到回答的那条 user 消息；清理失败只记日志，不影响前端。"""
+
+        try:
+            async with session_factory() as session, session.begin():
+                await crud.chat.delete_message(session, convo.id, _user_msg.id)
+        except Exception:  # noqa: BLE001 清理是 best-effort，不能再抛进已发出的流
+            logger.exception("discard dangling stream turn failed: convo=%s", convo.id)
 
     async def gen() -> AsyncIterator[str]:
         """多轮流式 SSE 生成器：边收 delta 推送边累积到 chunks，结束后用完整回答落库。"""
         chunks: list[str] = []
+        persisted = False
         try:
-            async for delta in client.stream_chat(messages, temperature=temperature):
+            async for delta in client.stream_chat(
+                messages, temperature=temperature, usage_sink=usage_sink
+            ):
                 chunks.append(delta)
                 yield _sse({"delta": delta})
             yield "data: [DONE]\n\n"
@@ -251,11 +275,25 @@ async def conversation_stream(
             message = exc.message if isinstance(exc, AppError) else str(exc)
             yield f"event: error\n{_sse({'code': code, 'message': message})}"
             return
-        # 流正常结束后，再开一个独立短事务落库助手回答
-        answer = "".join(chunks)
-        async with session_factory() as session, session.begin():
-            await chat_service.persist_stream_reply(
-                session, convo.id, answer, prompt_estimate
-            )
+        else:
+            # 流正常结束后，再开一个独立短事务落库助手回答（含真实 usage）
+            answer = "".join(chunks)
+            async with session_factory() as session, session.begin():
+                await chat_service.persist_stream_reply(
+                    session, convo.id, answer, prompt_estimate, usage_sink or None
+                )
+            persisted = True
+        finally:
+            if not persisted:
+                # CancelledError / GeneratorExit（用户点停止）会走这里。
+                # shield 让清理任务不被「断连取消」顺带取消掉。
+                cleanup = asyncio.create_task(discard_dangling_turn())
+                try:
+                    await asyncio.shield(cleanup)
+                except asyncio.CancelledError:
+                    try:
+                        await cleanup
+                    except asyncio.CancelledError:
+                        pass
 
     return StreamingResponse(gen(), media_type="text/event-stream")

@@ -1,8 +1,9 @@
-# 第 10 周 · SSE 全栈联调（进行中）
+# 第 10 周 · SSE 全栈联调 + 异步文档上传（主体完成）
 
-> 本周先做 **SSE 全栈联调** 这一半：统一事件协议 → 后端流式图 → 前端手写分帧 →
-> 打字机 / 停止 / 工具时间线 / interrupt 卡片。文档拖拽上传、BackgroundTasks 真异步、
-> Markdown 富文本渲染留到后半轮，见文末「还没做」。
+> 前半轮：统一事件协议 → 后端流式图 → 前端手写分帧 → 打字机 / 停止 / 工具时间线 /
+> interrupt 卡片（第一至七节）。后半轮：文档拖拽上传、BackgroundTasks 真异步索引、
+> 三态轮询、流式悬挂消息与真实 usage 落库（第九节）。文末第八节列完成清单与剩余；
+> 本轮所有验证均为离线假件，零 LLM 费用。
 
 ## 一、事件契约（前后端唯一事实来源）
 
@@ -118,6 +119,8 @@ Vite 开发代理默认不缓冲；生产经过网关时默认可能攒到结束
 
 ## 七、验证
 
+前半轮提交（`fa1d1dd` + `43ae5b7`）时：
+
 ```
 ruff check .              → All checks passed
 pytest                    → 194 passed（173 旧 + 21 新，离线假 LLM，零费用）
@@ -125,17 +128,76 @@ npm run check:sse         → 13 组分帧回归全过
 npm run build             → 65 modules，232.29 KB JS / gzip 73.03 KB
 ```
 
-新测试：`tests/test_sse.py`（帧格式 / 映射 / 分片累积）、
+后半轮做完后全周复验：
+
+```
+ruff check .              → All checks passed
+pytest                    → 206 passed（194 旧 + 12 新）
+npm run check:sse         → 13 组分帧回归全过
+npm run build             → 65 modules，239.49 KB JS / gzip 75.48 KB，CSS 16.23 KB
+```
+
+新测试：前半轮 `tests/test_sse.py`（帧格式 / 映射 / 分片累积）、
 `tests/test_stream_routes.py`（真 HTTP 流、鉴权、interrupt→resume、错误进事件流、
-属主隔离）。流式错误用例断言 `HTTP 仍是 200` 且 `done.finish_reason == "error"`。
+属主隔离）；后半轮 `tests/test_document_upload.py`（202 链路、md/txt/PDF/docx 解析、
+413 / 415、坏 PDF → failed、reindex 幂等、属主隔离）与
+`tests/test_stream_persistence.py`（真实 usage 落库、无 usage 回退估算、失败 / 取消
+清悬挂消息）。流式错误用例断言 `HTTP 仍是 200` 且 `done.finish_reason == "error"`。
 
-## 八、还没做（W10 后半轮 / 已登记）
+## 八、W10 完成清单与剩余
 
-| 事项 | 说明 |
+| 事项 | 状态 |
 |---|---|
-| 文档拖拽上传 + 进度 + processing/ready/failed 轮询 | 课程 §3.7、`doc_loader` 已就绪 |
-| BackgroundTasks 真异步 ingest（202 + 状态） | 现在仍是同步索引，大文档会一直 processing |
-| react-markdown / 代码块高亮 | 项目「零 UI 库」约定下先做安全文本渲染，富文本渲染作为选做 |
-| 真实 LLM 的流式冒烟 | 需要真实 key + 用户在场；本次全部离线假件，零费用 |
-| 多会话切换、草稿保留、上翻不强制吸底 | 课程 §4 练习清单 |
-| 流式失败悬挂消息落库、消费 `include_usage` | W5 遗留债，与前端联调同批改 |
+| 文档拖拽上传 + 进度 + processing/ready/failed 轮询 | ✅ 后半轮落地（课程 §3.7，`doc_loader` 接上） |
+| BackgroundTasks 真异步 ingest（202 + 状态） | ✅ 后半轮落地，见第九节 |
+| 流式失败悬挂消息落库、消费 `include_usage` | ✅ 后半轮落地，W5 遗留债清掉 |
+| 真实 LLM 的流式冒烟 | ⏳ 还剩这一项：需真实 key + 用户在场；本轮全部离线假件，零费用 |
+| react-markdown / 代码块高亮 | 选做：项目「零 UI 库」约定下先做安全文本渲染 |
+| 多会话切换、草稿保留、上翻不强制吸底 | 课程 §4 练习清单，排到 W11 |
+
+## 九、后半轮：异步上传与悬挂消息（真机踩坑记录）
+
+**1）不改旧契约，另开一条链路。** `POST /documents` 是 W4 的 201 + 同请求事务内
+同步索引，194 个旧测试以及 W8 的 `list_my_documents` / `search_knowledge_base`
+工具都依赖它。所以保留原样，新增 `POST /documents/upload`（multipart → 202）、
+`GET /documents/{id}/status`、`POST /documents/{id}/reindex`。`DocumentOut` 只增
+四个可选字段（都有默认值），旧调用方与单测里手工造的 ORM 对象照样能序列化。
+
+**2）`database is locked` —— 本轮最贵的坑。** 实测 FastAPI 0.143 里 `get_db` 这个
+yield 依赖要等 `BackgroundTasks` 跑完才退出，请求级写事务一直占着；后台任务用
+另一条连接 UPDATE 同一行必然撞 SQLite 锁。修法：上传 / 重排两条路由**完全不用**
+请求级 `db`，改注入 `session_factory` 自己开短事务、显式 commit 后再 `add_task`，
+后台看到的就是已提交的行。后台任务只收 `doc_id` / `owner_id` / 文件字节这类
+不可变值——传 ORM 对象进来会在 session 关闭后 `DetachedInstanceError`。
+轮询能看到进度，也因为每一步 `_update_state` 都在独立短事务里提交。
+
+**3）别让后台任务堵住事件循环。** pymupdf / python-docx 解析是同步 CPU 活，
+放 `asyncio.to_thread`；embedding 走 W6 已有的 `aembed_texts`（内部也是
+`to_thread`）。否则一个 10 MB PDF 就能让全站 SSE 卡住。
+
+**4）202 不是 201。** 201 意味着资源已创建完成，这里只落了一行
+`status=processing` 的占位记录。响应体给 `poll_url`，前端不必自己拼地址。
+状态机 `0 已接收 → 10 重新排队 / 20 解析完成 → 50 切块+embedding → 100 ready`，
+任意一步抛错置 `failed` 并写 `index_error`，前端给「重建索引」按钮；
+正文为空的 failed 直接 400 `document_empty`（重试一万次还是失败）。
+
+**5）上传进度只能靠 XHR。** `fetch` 至今没有**上传**进度事件（只有响应体的
+`ReadableStream`），要显示百分比只能用 `xhr.upload.onprogress`。这是项目里
+唯一绕开统一 `http.request` 的接口，所以 token / 401 / 错误信封全部显式复用
+`client.js` 导出的辅助函数，认证与错误处理不出现两套事实来源；FormData 不设
+`Content-Type`，让浏览器自动补 boundary。上传卡片的 × 在 `uploading` 阶段经
+`AbortController` → `xhr.abort()` **真取消**（API 层回 `upload_aborted`，不弹错误），
+其它阶段只移除卡片；页面卸载时统一 abort 所有未完成的 XHR。所有 processing 行
+合并成**一个** interval 轮询，`terminal` 收敛即停，组件卸载清 timer。
+
+**6）悬挂消息与 usage。** 老的多轮 SSE 在开流前先 INSERT 了 user 消息，模型报错
+或用户点停止就只剩半截对话。现在用生成器 `finally` + `asyncio.create_task`
+删掉本轮 user 消息（取消路径 `CancelledError` 属 `BaseException`，不能被
+`except Exception` 吞掉，这一点单独写了回归）。正常结束时把 `include_usage`
+收尾 chunk 写进 `usage_sink: dict`，落库用**真实** token 数，拿不到才回退
+tiktoken 估算。断连用例用 TestClient 模拟不出来（假模型太快，流已跑完），
+改成显式抛 `CancelledError` 触发生成器 `finally`，确定性覆盖取消路径。
+
+**7）迁移。** `c4f1a7e93d28_add_document_ingest_progress.py` 用 batch 模式加
+`index_progress` / `chunk_count` / `index_error` / `source_filename`，
+`index_progress` 带 `server_default="0"` 保证老行可读；SQLite/PG 双库都验过。
