@@ -21,6 +21,7 @@ from pydantic import BaseModel
 
 from app.services.llm import ChatResult
 from app.services.tool_client import ToolCall, ToolLLMResult
+from app.services.tool_stream import ToolStreamEvent
 
 
 def tool_call(
@@ -167,3 +168,68 @@ class FakeLLMClient:
         if self._structured is not None:
             return self._structured
         return schema(summary="测试摘要", tags=["测试", "Fake"], category="技术")
+
+
+class FakeStreamingToolLLM:
+    """W10 流式工具客户端假件：把 ToolLLMResult 拆成逐字 token 模拟真实到达。
+
+    和 FakeToolCallingLLM 同样的「脚本 + 记录调用」思路，差别是逐字符吐帧：
+    这样 SSE 的半包/粘包、打字机拼接、AbortController 中断都能在离线测试里复现。
+    最后一帧带完整 result（含 tool_calls），与真实客户端的终止帧同构。
+
+    - `cancelled`：客户端中断导致 async generator 被 aclose 时置 True，
+      用来断言「后端确实停止了上游生成」（课程坑 3）。
+    - `raise_at`：可注入流中途异常，验证错误只进 `event: error` 而不是 500。
+    """
+
+    def __init__(
+        self,
+        responses: list[ToolLLMResult] | None = None,
+        *,
+        raise_at: Exception | None = None,
+    ) -> None:
+        self.responses = list(responses or [])
+        self.calls: list[list[dict[str, Any]]] = []
+        self.tools_seen: list[list[dict[str, Any]]] = []
+        self.cancelled = False
+        self.raise_at = raise_at
+
+    async def stream_with_tools(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        temperature: float = 0.0,
+    ) -> AsyncIterator[ToolStreamEvent]:
+        """逐字吐 token，最后一帧带完整结果；脚本用尽后给安全终结答案。"""
+
+        self.calls.append([dict(m) for m in messages])
+        self.tools_seen.append(tools)
+        result = self.responses.pop(0) if self.responses else tool_result(
+            content="这是假流式模型的回答。", model="fake-stream"
+        )
+        try:
+            for ch in result.content or "":
+                yield ToolStreamEvent(delta=ch)
+            if self.raise_at is not None:
+                raise self.raise_at
+        except GeneratorExit:
+            # aclose 时走这里：说明上游任务被取消，模型流被真正掐断。
+            self.cancelled = True
+            raise
+        yield ToolStreamEvent(result=result)
+
+
+class FakeStreamChunks:
+    """构造 OpenAI 流式分片，专测 tool_calls 的 arguments 按 index 累积。
+
+    用 SimpleNamespace 模拟 SDK 的 chunk 对象即可：生产客户端全部用 getattr 读字段，
+    不依赖 openai 包的具体类，测试因此不用造 Pydantic 模型。
+    """
+
+    def __init__(self, chunks: list[Any]) -> None:
+        self.chunks = list(chunks)
+
+    async def __aiter__(self):
+        for c in self.chunks:
+            yield c

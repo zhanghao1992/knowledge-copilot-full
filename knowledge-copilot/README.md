@@ -4,7 +4,11 @@ AI 全栈 12 周学习的主线项目：一个「喂文档就能问答」的 RAG
 每周往上长一层，路线见上层目录 [`../学习文档/README.md`](../学习文档/README.md)，
 配套前端见 [`../knowledge-copilot-web/README.md`](../knowledge-copilot-web/README.md)。
 
-当前进度：**第 9 周 · LangGraph 图编排**（显式状态图替代 W8 手写循环：节点/条件边 →
+当前进度：**第 10 周 · SSE 全栈联调（进行中）**（统一事件协议 → 流式状态图 →
+前端手写 `fetch + ReadableStream` 分帧 → 打字机 / 停止 / 工具时间线 / interrupt 卡片）。
+本周新增能力见「第 10 周 · SSE 流式图问答」；文档上传与 BackgroundTasks 真异步留到后半轮。
+
+上一周：**第 9 周 · LangGraph 图编排**（显式状态图替代 W8 手写循环：节点/条件边 →
 checkpoint 持久化 → interrupt 人机审批 → 从断点 resume；另完成 MCP 半天必修）。
 W1–W9 前后端同周同步，接口契约以 `app/schemas.py` + 前端 `docs/api-mapping.md` 为唯一事实来源。
 W7 及以前的检索管线见「RAG 检索管线」，W8 工具循环见「工具 Agent（W8）」，
@@ -26,7 +30,7 @@ W7 及以前的检索管线见「RAG 检索管线」，W8 工具循环见「工�
 - **文档解析**：pymupdf（PDF）/ python-docx（docx），为 W10 文件上传铺路
 - Postgres 18（本地 Docker Compose）；测试用临时文件 SQLite
 - LangGraph 1.2.x（状态图）+ `AsyncSqliteSaver`（checkpoint）+ FastMCP 3.x / MCP 1.x（工具协议）
-- ruff（lint）、pytest（当前 **173 个测试全绿**，假 LLM / 假向量库 / 假工具客户端 /
+- ruff（lint）、pytest（当前 **194 个测试全绿**，假 LLM / 假向量库 / 假工具客户端 /
   内存 checkpoint，离线零费用）
 
 ## 目录结构
@@ -47,6 +51,7 @@ app/
     routes/
       __init__.py         # 路由聚合：所有子路由统一挂 /api/v1（类似 axios baseURL）
       health.py echo.py auth.py admin.py documents.py chat.py rag.py
+      agent.py graph.py stream.py    # W8 工具 / W9 图 / W10 SSE 流式
   crud/                   # 数据访问层（只懂 DB，不懂 HTTP）
     user.py document.py chat.py
   services/               # 业务逻辑层
@@ -69,6 +74,10 @@ app/
     graph_state.py        #   W9：AgentState（add_messages / operator.add reducer）
     graph_agent.py        #   W9：四节点状态图 / 条件边 / GraphService / 两道熔断
     mcp_kb.py             #   W9：FastMCP 工具服务 + stdio 工具说明书
+    sse.py                #   W10：7 类事件的帧格式 / 映射（协议层，不碰 HTTP）
+    tool_stream.py        #   W10：流式工具调用客户端（tool_calls 分片按 index 累积）
+    #   graph_agent.py 的 GraphService.stream() 把 astream 转成事件流；
+    #   W9 的 ainvoke 路径不变，get_stream_writer() 在其下是 no-op
   eval/metrics.py         # W7：Recall@k / MRR 等指标
   middleware/request_log.py
 alembic/versions/         # 3 个迁移：建表 / conversations+messages / documents.status
@@ -118,6 +127,22 @@ compose.yml               # 本地 Postgres（宿主 5432 → 容器 5432），�
 | GET | `/conversations/{id}/messages` | 某会话全部消息（他人会话 404） |
 | POST | `/conversations/{id}/messages` | 多轮对话（历史全量拼接，落库 user+assistant+usage） |
 | POST | `/conversations/{id}/stream` | 多轮 SSE（独立短事务，避免流式期间占住写事务） |
+
+### SSE 流式图问答（W10，全部需登录）
+
+| 方法 | 路径 | 请求 | 响应 |
+|---|---|---|---|
+| POST | `/graph/chat/stream` | 同 `/graph/chat` | `text/event-stream`，事件序列见下 |
+| POST | `/graph/resume/stream` | 同 `/graph/resume` | 同一套事件协议；无待审批点 400 |
+
+事件协议（`app/services/sse.py` ↔ 前端 `src/api/sseProtocol.js`）：
+`meta{thread_id,model,resumed}` → 若干 `token{delta}` / `tool{node,status,iteration}` /
+`sources{sources[]}` / `interrupt{type,title,action,thread_id}` / `error{code,message}`
+→ `done{finish_reason,usage,iterations,steps}`。每帧 `event: X\ndata: {单行 JSON}\n\n`。
+
+三条硬约束：**响应头发出后不能改状态码**，流中错误一律 `event: error`；
+`X-Accel-Buffering: no` 关代理缓冲；前端点「停止」时后端 `request.is_disconnected()`
+取消上游模型调用，而不是只停浏览器读取。详见 [`WEEK10-NOTES`](WEEK10-NOTES.md)。
 
 LLM 错误统一信封：`llm_unauthorized(401)` / `llm_rate_limited(429)` /
 `llm_bad_request(400，不重试)` / `llm_unavailable(504)` / `llm_upstream_error(502)` /
@@ -255,7 +280,7 @@ W6 加 `documents.status` 时踩过：SQLite 不支持在线加约束，迁移�
 export UV_CACHE_DIR="$PWD/.uv-cache"
 uv run ruff check .          # lint（line-length=100）
 uv run ruff format .         # 格式化
-uv run pytest                # 173 个测试，临时 SQLite + 依赖覆盖，假 LLM / 假向量库 / 假工具客户端
+uv run pytest                # 194 个测试，临时 SQLite + 依赖覆盖，假 LLM / 假向量库 / 假工具客户端
 ```
 
 沙箱环境下 pytest 默认临时目录可能误报 `FileExistsError`，可指定
@@ -351,18 +376,32 @@ uv run pytest                # 173 个测试，临时 SQLite + 依赖覆盖，�
 checkpoint 落 `./.checkpoints/graph.db`（已 gitignore）；W8 的 `LLMClient` / `ToolCallingLLM`
 与 150 个旧测试一行未改，图只换编排、不换工具执行与安全边界。
 
+## 第 10 周 · SSE 流式图问答（进行中）
+
+本周交付（三条真机记录见 [`WEEK10-NOTES`](WEEK10-NOTES.md)）：
+
+- [x] `services/sse.py` 定义 7 类事件帧；`routes/stream.py` 两个流式端点 + 防代理缓冲响应头
+- [x] `services/tool_stream.py` 流式工具客户端：`tool_calls.arguments` 分片按 `index` 累积、
+  `include_usage` 收尾；`GraphService.stream()` 用 `get_stream_writer()` + `astream`
+  把节点过程转成事件流，`ainvoke` 路径零改动
+- [x] 前端 `api/sseProtocol.js`（纯解析）/ `sse.js`（IO）/ `stream.js`、`features/stream/`
+  打字机 / 停止生成 / 工具时间线 / interrupt 卡片 / 引用角标 / 失败重试
+- [x] `npm run check:sse` 固化半包回归（11 种切块大小 + 半包补齐 + CRLF 等 13 组）
+- [x] **194 个测试全过**（173 + 21），ruff 干净，vite build 65 模块通过
+
 ## 下一步与已登记的债
 
-**W10 · SSE 全栈联调**：把 `steps` 改成逐帧推送，前端手写 `fetch + ReadableStream`；
-顺带补齐文件上传、流式悬挂消息落库与 FastAPI BackgroundTasks 真异步。
+**W10 后半轮**：文档拖拽上传 + processing/ready/failed 轮询、BackgroundTasks 真异步
+ingest、流式悬挂消息落库、真实 LLM 流式冒烟（需 key 且在场）。
 
 | 债务 | 排期 | 说明 |
 |---|---|---|
 | 多工具并发执行 | W12 | 图节点仍串行；拆独立只读 session 后再用 gather |
 | ~~有副作用工具的人机确认（`interrupt`）~~ | ~~W9~~ | ✅ 已由 confirm 节点 + checkpoint 落地 |
 | MCP 接真实 W7 混合检索（当前为演示语料） | W11 | 独立进程需自建只读连接或走只读 HTTP |
-| ingest 同步执行、大文档一直 processing | W10 | 改 FastAPI BackgroundTasks 真异步闭环；W12 换 ARQ |
-| 文件上传 + 前端多轮/流式 UI、SSE 逐帧推送工具过程 | W10 | doc_loader 已就绪；SSE 手写 fetch + ReadableStream |
-| 流式失败悬挂消息落库、消费 `include_usage` | W10 | 与前端联调同批改 |
+| ingest 同步执行、大文档一直 processing | W10 后半 | 改 FastAPI BackgroundTasks 真异步闭环；W12 换 ARQ |
+| 文档上传 + 状态轮询 UI | W10 后半 | doc_loader 已就绪 |
+| 流式失败悬挂消息落库、消费 `include_usage` | W10 后半 | 与前端联调同批改；流式 usage 已在 done 帧回显 |
+| react-markdown / 代码块高亮、多会话草稿 | W10 选做 | 零 UI 库约定下先做安全文本渲染 |
 | Chroma → pgvector 迁移、eval 进 CI、Langfuse tracing | W11 | 用 W7 eval 集做召回回归 |
 | PG 版本统一 18 / `pgvector:pg18`、ARQ、Docker、公网部署 | W12 | 北极星：公网可访问 + 2–3 个真人试用 |

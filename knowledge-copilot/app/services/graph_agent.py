@@ -8,27 +8,36 @@
 - 流向是数据不是控制流：retrieve → agent ⇄ tools 是显式边，可检查、可持久化、可回放；
 - checkpoint 在每个节点边界存快照，进程重启后用同一 thread_id 从断点恢复；
 - interrupt 能把"危险操作"暂停成人机审批，等另一个 HTTP 请求（甚至另一个进程）resume；
-- steps 用 reducer 追加，天然形成前端要的执行时间线（W10 再换成 SSE 逐帧推）。
+- steps 用 reducer 追加，天然形成前端要的执行时间线（W10 已换成 SSE 逐帧推）。
 
 为什么没用课程里的 ToolNode / bind_tools：那要求把工具改写成 LangChain 的 @tool，
 而我们的工具需要共享同一个 AsyncSession 并注入 JWT 身份（W8 笔记记过并发会踩坑）。
 自己写 tools 节点等价于 ToolNode，但能继续复用 W8 的白名单与属主隔离。
+
+W10 增量（只加不改）：GraphDeps 多了可选的 `stream_llm`。给了它，agent 节点改用
+流式客户端逐 token 吐事件；不给就走 W9 原样的 `chat_with_tools`。节点里统一用
+`_emit()` 往 LangGraph 的 custom stream 写过程事件——`ainvoke`（W9 非流式接口）
+下 writer 是静默 no-op，所以 173 个旧测试一行都不用改。
 """
 
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
+from langgraph.config import get_stream_writer
 from langgraph.errors import GraphRecursionError
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
 from app import crud
 from app.services.graph_state import AgentState, initial_state
+from app.services.sse import interrupt_payload
 from app.services.tool_client import ToolCallingLLM
+from app.services.tool_stream import StreamingToolLLM
 from app.services.tools import ToolContext, build_tool_specs, execute_tool
 
 __all__ = [
@@ -82,6 +91,9 @@ class GraphDeps:
     # 这里保留 retrieve 节点演示图结构，但默认短路；要对比效果可显式打开。
     prefetch: bool = False
     retriever: Retriever | None = None
+    # W10：只有 SSE 流式接口才给。None = W9 的非流式行为（chat_with_tools 一次拿全）。
+    # 两者产出同一个 ToolLLMResult，所以节点后半段逻辑完全复用。
+    stream_llm: StreamingToolLLM | None = None
 
 
 @dataclass(frozen=True)
@@ -101,6 +113,25 @@ def _step(iteration: int, node: str, detail: str) -> dict[str, Any]:
     """统一的过程记录格式，前端与 W10 的 SSE 事件都吃这个结构。"""
 
     return {"iteration": iteration, "node": node, "detail": detail}
+
+
+def _emit(payload: dict[str, Any]) -> None:
+    """往 LangGraph 的 custom stream 写一条过程事件（仅 astream 时有效）。
+
+    这是 W10「图与 SSE 解耦」的关键：节点只管喊「我产出了一个 token / 开始调工具」，
+    不认识 SSE 帧长什么样，也不碰 HTTP。routes/stream.py 订阅 custom 流再翻译成
+    `event: token` 等帧。类比前端：节点 dispatch action，流是订阅者。
+
+    为什么包 try/except：`get_stream_writer()` 只有在 astream / astream_events 的
+    执行上下文里才拿得到真正的 writer；W9 的 `ainvoke` 下 LangGraph 1.2 实测返回
+    no-op writer（不报错），但不同小版本行为不完全一致，兜底成「静默丢弃」最稳，
+    保证非流式接口与 173 个旧测试绝不受影响。
+    """
+
+    try:
+        get_stream_writer()(payload)
+    except RuntimeError:
+        pass
 
 
 def _to_openai_messages(messages: list[BaseMessage], context: list[str]) -> list[dict[str, Any]]:
@@ -203,6 +234,7 @@ def build_graph(deps: GraphDeps, checkpointer: Any, *, max_rounds: int = 6) -> A
     async def retrieve_node(state: AgentState) -> dict[str, Any]:
         """预取上下文；默认短路。失败只记一步，不让整张图挂掉。"""
 
+        _emit({"kind": "tool", "node": "retrieve", "status": "running", "iteration": 0})
         if not deps.prefetch or deps.retriever is None:
             return {"context": [], "steps": [_step(0, "retrieve", "未启用预检索")]}
         try:
@@ -212,8 +244,19 @@ def build_graph(deps: GraphDeps, checkpointer: Any, *, max_rounds: int = 6) -> A
                 "context": [],
                 "steps": [_step(0, "retrieve", f"检索失败，降级：{type(exc).__name__}")],
             }
+        picked = chunks[:4]
+        # 命中片段顺手推 sources，前端角标能点开看依据；与 W7 /rag/ask 的字段对齐。
+        _emit(
+            {
+                "kind": "sources",
+                "sources": [
+                    {"index": i + 1, "snippet": text, "doc_title": "", "section": ""}
+                    for i, text in enumerate(picked)
+                ],
+            }
+        )
         return {
-            "context": chunks[:4],
+            "context": picked,
             "steps": [_step(0, "retrieve", f"命中 {len(chunks)} 段")],
         }
 
@@ -228,13 +271,47 @@ def build_graph(deps: GraphDeps, checkpointer: Any, *, max_rounds: int = 6) -> A
                 "steps": [_step(iteration, "agent", "轮次熔断")],
                 "iterations": iteration,
             }
+        _emit({"kind": "tool", "node": "agent", "status": "running", "iteration": iteration})
+        msgs = _to_openai_messages(state["messages"], state.get("context") or [])
         try:
-            resp = await deps.llm.chat_with_tools(
-                _to_openai_messages(state["messages"], state.get("context") or []), specs
-            )
+            if deps.stream_llm is not None:
+                # W10 流式路径：逐 token 广播，最后一帧拿到与非流式同构的完整结果。
+                # 客户端断开 → CancelledError 沿 async generator 传播到这里，OpenAI
+                # SDK 关闭底层 HTTP 流，真正停止计费（课程坑 3）。此处不捕获
+                # CancelledError，故意让它冒泡以触发取消，只兜底普通业务异常。
+                resp = None
+                async for event in deps.stream_llm.stream_with_tools(msgs, specs):
+                    if event.delta:
+                        _emit({"kind": "token", "delta": event.delta})
+                    if event.result is not None:
+                        resp = event.result
+                if resp is None:  # 防御：假件/上游忘了吐终止帧
+                    raise RuntimeError("stream ended without result")
+                _emit(
+                    {
+                        "kind": "usage",
+                        "prompt_tokens": resp.prompt_tokens,
+                        "completion_tokens": resp.completion_tokens,
+                    }
+                )
+            else:
+                # W9 原路径：一次拿全。astream 下也把整段答案作为一个 token 帧吐出，
+                # 这样 SSE 接口即使注入的是非流式假件也能正常渲染（降级而非空白）。
+                resp = await deps.llm.chat_with_tools(msgs, specs)
+                if resp.content:
+                    _emit({"kind": "token", "delta": resp.content})
+                _emit(
+                    {
+                        "kind": "usage",
+                        "prompt_tokens": resp.prompt_tokens,
+                        "completion_tokens": resp.completion_tokens,
+                    }
+                )
         except Exception as exc:
             # 课程 3.9：模型异常转成 state 里的错误，让图能向用户解释而不是 500。
+            # 流式已经开始，这里绝不能抛 HTTPException —— 上层会把它变成 error 帧。
             msg = f"模型调用失败（{type(exc).__name__}），请稍后重试。"
+            _emit({"kind": "error", "code": "llm_error", "message": msg})
             return {
                 "messages": [AIMessage(content=msg)],
                 "steps": [_step(iteration, "agent", msg)],
@@ -283,10 +360,30 @@ def build_graph(deps: GraphDeps, checkpointer: Any, *, max_rounds: int = 6) -> A
         for c in calls:
             if c["name"] == DELETE_TOOL_NAME:
                 continue  # 危险操作交给 confirm 节点，那里会补它的回执
+            # 一个工具两帧（running / done），前端时间线才能显示"正在算…"。
+            _emit(
+                {
+                    "kind": "tool",
+                    "node": "tools",
+                    "status": "running",
+                    "tool": c["name"],
+                    "iteration": state["iterations"],
+                }
+            )
             args = json.dumps(c["args"], ensure_ascii=False)
             result_json, ok = await execute_tool(c["name"], args, deps.ctx)
             out.append(ToolMessage(content=result_json, tool_call_id=c["id"]))
             details.append(f"{c['name']}{'✓' if ok else '✗'}")
+            _emit(
+                {
+                    "kind": "tool",
+                    "node": "tools",
+                    "status": "done" if ok else "failed",
+                    "tool": c["name"],
+                    "iteration": state["iterations"],
+                    "detail": result_json[:200],
+                }
+            )
         step = _step(state["iterations"], "tools", "、".join(details) or "无可执行的调用")
         return {"messages": out, "steps": [step]}
 
@@ -299,6 +396,15 @@ def build_graph(deps: GraphDeps, checkpointer: Any, *, max_rounds: int = 6) -> A
         """
 
         action = state.get("pending_action") or {}
+        _emit(
+            {
+                "kind": "tool",
+                "node": "confirm",
+                "status": "running",
+                "iteration": state["iterations"],
+                "detail": "等待人工审批",
+            }
+        )
         last = state["messages"][-1]
         delete_calls = [
             c
@@ -441,4 +547,108 @@ class GraphService:
             "iterations": (snap.values or {}).get("iterations", 0),
             "messages": len((snap.values or {}).get("messages") or []),
             "pending_action": (snap.values or {}).get("pending_action"),
+        }
+
+    async def stream(
+        self,
+        *,
+        deps: GraphDeps,
+        thread_id: str,
+        message: str | None = None,
+        resume_decision: str | None = None,
+        max_rounds: int = 6,
+        recursion_limit: int = DEFAULT_RECURSION_LIMIT,
+    ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
+        """把一次图执行映射成「事件名 → payload」流，供 routes 层包成 SSE。
+
+        为什么返回 (kind, payload) 而不是直接 yield SSE 字符串：services 层不该
+        知道 HTTP 帧格式（那是 sse.py 的职责），这样单测可以直接断言事件序列，
+        不必解析文本；换成 WebSocket 或写日志时也能复用同一份事件流。
+
+        `stream_mode=["updates", "custom"]` 的两种来源：
+        - custom：节点里 `_emit()` 喊的 token / tool / sources / usage / error；
+        - updates：节点结束时的 state 增量，以及 interrupt 时的 `__interrupt__`。
+        """
+
+        graph = build_graph(deps, self._checkpointer, max_rounds=max_rounds)
+        config = self._config(thread_id, recursion_limit)
+        if resume_decision is not None:
+            inp: Any = Command(resume=resume_decision)
+        else:
+            inp = initial_state(message or "", deps.ctx.user.id)
+
+        usage = {"prompt_tokens": 0, "completion_tokens": 0}
+        interrupted = False
+        failed = False
+        final_state: dict[str, Any] = {}
+
+        try:
+            async for mode, payload in graph.astream(
+                inp, config=config, stream_mode=["updates", "custom"]
+            ):
+                if mode == "custom":
+                    kind = str(payload.get("kind", ""))
+                    if kind == "usage":
+                        # 多轮 ReAct 会调多次模型，usage 要累加，不能后来者覆盖。
+                        usage["prompt_tokens"] += int(payload.get("prompt_tokens") or 0)
+                        usage["completion_tokens"] += int(payload.get("completion_tokens") or 0)
+                        continue
+                    if kind == "error":
+                        failed = True
+                        yield "error", {
+                            "code": payload.get("code", "graph_error"),
+                            "message": payload.get("message", "图执行失败"),
+                        }
+                        continue
+                    if kind == "token":
+                        yield "token", {"delta": payload.get("delta", "")}
+                    elif kind == "sources":
+                        yield "sources", {"sources": payload.get("sources") or []}
+                    elif kind == "tool":
+                        yield "tool", {
+                            k: payload[k]
+                            for k in ("node", "status", "iteration", "tool", "detail")
+                            if k in payload
+                        }
+                    continue
+
+                # updates 形状：{节点名: {字段增量}} 或 {"__interrupt__": (...)}
+                for node, update in (payload or {}).items():
+                    if node == "__interrupt__":
+                        interrupted = True
+                        value = interrupt_payload(update) or {}
+                        yield "interrupt", {**value, "thread_id": thread_id}
+                        continue
+                    if not isinstance(update, dict):
+                        continue
+                    # 节点边界的 step 记录，作为工具时间线的"完成"补充。
+                    # tools 节点已在 custom 里给过 running/done，跳过避免同一动作
+                    # 显示两遍；agent/retrieve/confirm 的 step 仍补一帧进度。
+                    # 顺带把最终 state 的迭代数、步骤汇总给 done 帧。
+                    if node != "tools":
+                        for step in update.get("steps") or []:
+                            yield "tool", {
+                                "node": node,
+                                "status": "done",
+                                "iteration": int(step.get("iteration", 0)),
+                                "detail": str(step.get("detail", "")),
+                            }
+                    if update.get("error"):
+                        failed = True
+                    if isinstance(update.get("iterations"), int):
+                        final_state["iterations"] = update["iterations"]
+                    if isinstance(update.get("steps"), list):
+                        final_state["steps"] = list(final_state.get("steps") or []) + list(
+                            update["steps"]
+                        )
+        except GraphRecursionError:
+            failed = True
+            yield "error", {"code": "recursion_limit", "message": "执行步数超过上限，已停止。"}
+
+        finish = "interrupted" if interrupted else ("error" if failed else "stop")
+        yield "done", {
+            "finish_reason": finish,
+            "usage": usage,
+            "iterations": final_state.get("iterations", 0),
+            "steps": final_state.get("steps", []),
         }

@@ -6,7 +6,18 @@
 
 from fastapi import APIRouter
 
-from app.api.routes import admin, agent, auth, chat, documents, echo, graph, health, rag
+from app.api.routes import (
+    admin,
+    agent,
+    auth,
+    chat,
+    documents,
+    echo,
+    graph,
+    health,
+    rag,
+    stream,
+)
 
 # 所有接口统一版本前缀，类似前端 axios 的 baseURL="/api/v1"
 API_PREFIX = "/api/v1"
@@ -21,6 +32,8 @@ router.include_router(documents.router)
 router.include_router(rag.router)
 router.include_router(agent.router)
 router.include_router(graph.router)
+# W10 流式端点与 W9 非流式共用 /graph 前缀；注册顺序不影响匹配（路径不同）。
+router.include_router(stream.router)
 router.include_router(chat.router)
 router.include_router(chat.conv_router)
 router.include_router(admin.router)
