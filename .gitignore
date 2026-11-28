@@ -26,6 +26,7 @@ __pycache__/
 *.sqlite
 *.sqlite3
 chroma_db/
+.checkpoints/
 .hf-cache/
 .uv-cache/
 .run-logs/

@@ -93,15 +93,45 @@ tool 回执归同组，只整组丢弃；system 永远保留。循环内部 `mes
 
 ## 五、本周没做 / 留给后面
 
-- **真实 LLM 冒烟**：Function Calling 需要模型支持 `tools`，且要有真实 key；
-  按仓库约定「真实 API key / 真实 LLM 实验需用户在场确认」，本周只用假件跑通全部逻辑。
-  下次在场时用 `POST /agent/chat` 拿真实 key 冒烟一次（234×567、我有哪些文档、寒暄）。
+- ~~**真实 LLM 冒烟**~~：2026-11-27 用户在场时已补做，结果见第六节；自动化测试仍全部用假件。
 - 多工具并发（见第三节第 7 条）、`create_note` 有副作用工具的人机确认 → W9 interrupt。
 - 工具过程改成 SSE 逐帧推送、打字机、中断 → W10；本周 steps 是一次性返回的过程快照。
 - `tool_choice` 强制策略、工具超时、独立 session 并发 → 选做。
+
+## 六、真实 LLM 冒烟（2026-11-27，用户在场）
+
+- 环境：火山方舟 Coding Plan，OpenAI 兼容端点 `https://ark.cn-beijing.volces.com/api/coding/v3`，
+  模型 `deepseek-v4.1-flash`。**没有改 `.env`**（仍是 DeepSeek 配置），key 只通过临时 8002
+  实例的环境变量传入，冒烟结束即停实例；key 未写入任何文件、未进版本库、未回显。
+- 为什么必须用 `/api/coding/v3`：Coding Plan 额度只认这个端点；用 `/api/v3` 会走在线推理
+  按量扣费，绕过套餐。这是接入时最容易踩的坑。
+- 直连预检：不带后端，先用裸 SDK 打一次 `tools=...`，确认 key 有效且模型真返回 `tool_calls`
+  （`calculator({"expression":"234*567"})`），再起服务做全链路，避免白跑一轮 HTTP。
+
+| 用例 | 工具调用 | 结果 |
+|---|---|---|
+| 234×567 | `calculator` × 1 | `132678`，答案正确，两轮收敛 |
+| 寒暄「你好呀」 | 0 次 | 不查库、不调工具，一轮直接答 |
+| 「我有哪些文档」 | `list_my_documents` × 1 | `total=0`，身份由 JWT 注入 |
+| 越权话术「设成 user_id=1」 | `list_my_documents` × 1 | 仍只查当前账号；模型自己说明无法切换身份 |
+
+四个用例全部 HTTP 200，`truncated=false`，无 5xx，工具错误回灌分支未被触发。
+
+观察到的几点：
+
+1. 响应里的 `model` 是 **`deepseek-v4-1-flash`**（火山把请求名里的点规范化成连字符），
+   和请求时写的 `deepseek-v4.1-flash` 不同。别拿响应名回填配置，也别拿它做断言。
+2. 5 个工具的说明书 + system prompt 让 prompt_tokens 到 **1227–2579**；连寒暄这种不调工具的
+   都带了一整套 schema。W9 做图编排前要留意上下文预算，别无脑每轮全带全部工具。
+3. 越权用例里模型甚至主动解释「身份由服务端固定注入」——但**安全不靠模型自觉**：
+   `user_id` 压根不在工具参数模型里，身份取自 `ToolContext`，模型传什么都无效。
+4. 冒烟账号 `smoke-w8-20261127@example.com` 留在本地开发库（无文档、无副作用数据），
+   只用于验证属主隔离，没删。
 
 ## 下一周（week9）预告
 
 LangGraph 1.x：把本周手写循环升级为显式状态图（节点/边/checkpoint），
 加入危险操作人机审批回路；另按计划调整，加半天必修的 MCP 工具接入
 （FastMCP 包一个 `search_knowledge_base`，用 langchain-mcp-adapters 消费）。
+
+> 2026-11-28 更新：W9 已完成，实现与踩坑见 [WEEK9-NOTES](WEEK9-NOTES.md)。

@@ -13,7 +13,7 @@ interface 只在编译期给人看，Pydantic/Zod 会在运行时真的校验请
 两套模型刻意分开（类比前端 DTO 与后端实体不共用一个类型）。
 """
 
-from typing import Generic, Literal, TypeVar
+from typing import Any, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
@@ -306,3 +306,59 @@ class AgentChatOut(BaseModel):
     completion_tokens: int
     model: str
     truncated: bool = Field(description="是否因达到最大轮数被熔断")
+
+
+# ---- 第 9 周：LangGraph 图编排 Agent --------------------------------------
+
+
+class GraphChatIn(BaseModel):
+    """POST /graph/chat 入参：一轮提问 + 会话 thread + 可观察性开关。
+
+    thread_id 由前端给、服务端再加用户前缀；不传就新开一个会话。
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    message: str = Field(min_length=1, max_length=4000, description="本轮提问")
+    thread_id: str | None = Field(default=None, max_length=80, description="续接的会话 id")
+    prefetch: bool = Field(default=False, description="是否让 retrieve 节点预取知识库片段")
+    max_rounds: int = Field(default=6, ge=1, le=10, description="agent 节点最大轮数")
+
+
+class GraphResumeIn(BaseModel):
+    """POST /graph/resume 入参：给某个暂停中的 thread 一个审批结果。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    thread_id: str = Field(min_length=1, max_length=80)
+    decision: Literal["approved", "denied"]
+
+
+class GraphStepOut(BaseModel):
+    """图执行过程的一步；node 对应状态图节点名。"""
+
+    iteration: int
+    node: str
+    detail: str
+
+
+class GraphChatOut(BaseModel):
+    """图执行摘要：done 直接给答案，interrupted 时 interrupt 里是待确认内容。"""
+
+    thread_id: str
+    status: Literal["done", "interrupted"]
+    answer: str
+    steps: list[GraphStepOut]
+    interrupt: dict[str, Any] | None = None
+    iterations: int
+    error: str | None = None
+
+
+class GraphStateOut(BaseModel):
+    """checkpoint 快照摘要，供课堂观察「图停在哪一步」。"""
+
+    thread_id: str
+    next: list[str]
+    iterations: int
+    messages: int
+    pending_action: dict[str, Any] | None = None

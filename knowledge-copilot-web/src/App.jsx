@@ -10,9 +10,10 @@
  *   /chat/tags              周 5：结构化输出（摘要/标签/分类）
  *   /rag                    周 6/7：知识库问答（POST /rag/ask，混合检索 + sources）
  *   /tools                  周 8：工具 Agent（POST /agent/chat，模型自主决定调不调工具）
+ *   /graph                  周 9：图编排 Agent（POST /graph/chat + resume + state）
  *
  * 未来周次在这里加路由：
- *   周 9：LangGraph Agent；周 10 再把问答换成 SSE 流式
+ *   周 10：把问答换成 SSE 流式逐帧推送
  */
 
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
@@ -31,6 +32,7 @@ import ConversationsPage from "@/features/llm-chat/ConversationsPage";
 import TagsPage from "@/features/llm-chat/TagsPage";
 import RagPage from "@/features/rag/RagPage";
 import ToolsPage from "@/features/tools/ToolsPage";
+import GraphPage from "@/features/graph/GraphPage";
 
 export default function App() {
   // Provider 嵌套 = 一层层向下提供能力：ToastProvider（全局轻提示）包在最外，
@@ -118,6 +120,16 @@ export default function App() {
                 <RequireAuth>
                   <AppLayout>
                     <ToolsPage />
+                  </AppLayout>
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/graph"
+              element={
+                <RequireAuth>
+                  <AppLayout>
+                    <GraphPage />
                   </AppLayout>
                 </RequireAuth>
               }

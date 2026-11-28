@@ -10,7 +10,8 @@
  * - history 由前端带上最近几轮，后端按「轮次组」做最小滑窗（不会切断 tool_calls/回执）；
  * - steps[].arguments 是模型给的原始 JSON 字符串，错误参数也能看到，方便做故障注入实验。
  *
- * 本周非流式；SSE 打字机、危险操作确认卡片按课程排在第 10 周 / 第 9 周。
+ * 本周非流式；SSE 打字机排在第 10 周，危险操作的人机审批已在 W9 图编排页
+ * （/graph）用 LangGraph interrupt 落地，那里还能观察 checkpoint 快照。
  */
 
 import { useState } from "react";

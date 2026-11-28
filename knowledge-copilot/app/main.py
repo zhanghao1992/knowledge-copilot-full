@@ -13,11 +13,13 @@
 import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from app.api.routes import router as api_router
 from app.core.config import settings
@@ -29,7 +31,7 @@ logger = logging.getLogger("uvicorn.error")
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
+async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """应用生命周期钩子：yield 之前是启动逻辑，yield 之后是关闭逻辑。
 
     类似前端组件的 useEffect(() => { ...; return () => 清理 }, [])，
@@ -37,8 +39,17 @@ async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
     """
     # 启动：engine 是全局连接池，在此之前创建即可（首次连接惰性建立）
     logger.info("knowledge-copilot starting (env=%s)", settings.environment)
-    yield
-    # 关闭：释放连接池，第 6 周还会在这里关闭向量库连接
+
+    # 第 9 周：图编排的 checkpoint 用 SQLite 文件持久化。from_conn_string 是
+    # asynccontextmanager，连接必须整个进程生命周期持有；每请求开一次就失去
+    # 「暂停后换请求 / 换进程 resume」的能力（那是 checkpoint 的核心价值）。
+    ckpt = Path(settings.graph_checkpoint_db)
+    ckpt.parent.mkdir(parents=True, exist_ok=True)
+    async with AsyncSqliteSaver.from_conn_string(str(ckpt)) as saver:
+        app.state.graph_checkpointer = saver
+        logger.info("graph checkpointer ready: %s", ckpt)
+        yield
+    # 退出：先让 saver 关掉 sqlite 连接，再释放业务库连接池。
     await engine.dispose()
     logger.info("knowledge-copilot shutting down")
 

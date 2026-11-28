@@ -150,3 +150,25 @@
 - 工具白名单：`calculator` / `get_weather`（模拟数据）/ `list_my_documents` /
   `get_document` / `search_knowledge_base`。本周 steps 一次性返回（非流式），
   W10 再改成 SSE 逐帧推送。
+
+## 6. W9 图编排契约（`src/api/graph.js`）
+
+| 方法 | 路径 | 请求 | 成功响应 | 失败 |
+|---|---|---|---|---|
+| POST | `/graph/chat` | `{message:1..4000, thread_id?:string≤80, prefetch?:bool, max_rounds?:1..10}` | 200 `GraphChatOut` | 401 / 422 |
+| POST | `/graph/resume` | `{thread_id:1..80, decision:"approved"\|"denied"}` | 200 `GraphChatOut` | 400 `no_pending_interrupt` / 401 / 422 |
+| GET | `/graph/state/{thread_id}` | Bearer + 路径参数 | 200 `GraphStateOut` | 401 |
+
+- `GraphChatOut = {thread_id, status:"done"|"interrupted", answer,
+  steps:[{iteration,node,detail}], interrupt:{type,title,action}|null,
+  iterations, error:string|null}`；`GraphStateOut = {thread_id, next:string[],
+  iterations, messages, pending_action}`。
+- `thread_id` 是 checkpoint 主键，服务端加 `u{用户id}:` 前缀做属主隔离且**幂等**：
+  chat 返回的完整 key 可以原样带回 resume / state（GET 时前端 `encodeURIComponent`）。
+  两个用户都传同一个 `thread_id` 也落在不同命名空间，读不到对方的状态。
+- `steps[].node` ∈ `retrieve / agent / tools / confirm`，与状态图节点一一对应；
+  `detail` 是人类可读的过程描述（含熔断 / 降级 / 错误文案），不是结构化数据。
+- `status="interrupted"` 表示图在 `confirm` 节点被 `interrupt` 暂停，删除**尚未执行**；
+  只有 `resume(decision="approved")` 之后服务端才按 JWT 身份执行删除。
+- `error` 非空（如 `recursion_limit` / 模型异常）时 HTTP 仍是 200，属「可解释的降级」，
+  不是 500；前端按普通结果展示。前端不传 `user_id` / `role`。

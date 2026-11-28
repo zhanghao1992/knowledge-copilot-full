@@ -4,10 +4,11 @@ AI 全栈 12 周学习的主线项目：一个「喂文档就能问答」的 RAG
 每周往上长一层，路线见上层目录 [`../学习文档/README.md`](../学习文档/README.md)，
 配套前端见 [`../knowledge-copilot-web/README.md`](../knowledge-copilot-web/README.md)。
 
-当前进度：**第 8 周 · Function Calling**（裸 SDK 手写工具调用循环：模型产出 tool_calls →
-白名单 + Pydantic 校验 → 服务端执行 → role=tool 回灌 → 再决策；含 5 个工具与最小对话滑窗）。
-W1–W8 前后端同周同步，接口契约以 `app/schemas.py` + 前端 `docs/api-mapping.md` 为唯一事实来源。
-W7 及以前的检索管线见「RAG 检索管线」，本周新增能力见「工具 Agent（W8）」。
+当前进度：**第 9 周 · LangGraph 图编排**（显式状态图替代 W8 手写循环：节点/条件边 →
+checkpoint 持久化 → interrupt 人机审批 → 从断点 resume；另完成 MCP 半天必修）。
+W1–W9 前后端同周同步，接口契约以 `app/schemas.py` + 前端 `docs/api-mapping.md` 为唯一事实来源。
+W7 及以前的检索管线见「RAG 检索管线」，W8 工具循环见「工具 Agent（W8）」，
+本周新增能力见「第 9 周 · 图编排 Agent」。
 
 > 每周的踩坑与「为什么」写在 [`WEEK4-NOTES`](WEEK4-NOTES.md) / [`WEEK5-NOTES`](WEEK5-NOTES.md) /
 > [`WEEK6-NOTES`](WEEK6-NOTES.md) / [`WEEK7-NOTES`](WEEK7-NOTES.md)，本文只放「现在是什么」。
@@ -24,7 +25,9 @@ W7 及以前的检索管线见「RAG 检索管线」，本周新增能力见「�
 - **重排**：`BAAI/bge-reranker-v2-m3`（cross-encoder，惰性加载，默认关）
 - **文档解析**：pymupdf（PDF）/ python-docx（docx），为 W10 文件上传铺路
 - Postgres 18（本地 Docker Compose）；测试用临时文件 SQLite
-- ruff（lint）、pytest（当前 **150 个测试全绿**，假 LLM / 假向量库 / 假工具客户端，离线零费用）
+- LangGraph 1.2.x（状态图）+ `AsyncSqliteSaver`（checkpoint）+ FastMCP 3.x / MCP 1.x（工具协议）
+- ruff（lint）、pytest（当前 **173 个测试全绿**，假 LLM / 假向量库 / 假工具客户端 /
+  内存 checkpoint，离线零费用）
 
 ## 目录结构
 
@@ -60,6 +63,12 @@ app/
     context_budget.py     #   W7：先丢最不相关父块，再句子级压缩
     doc_loader.py         #   W7：md/txt/PDF/docx 解析（W10 上传用）
     rag_service.py        #   W6/W7：在线段，双路召回 → 去重到父节 → 拼 prompt → LLM
+    tools.py              #   W8：工具说明书 / Pydantic 白名单 / 执行（身份注入）
+    tool_client.py        #   W8：裸 AsyncOpenAI + tools 参数（ToolCallingLLM）
+    tool_loop.py          #   W8：手写工具循环 + 按轮次组的最小滑窗
+    graph_state.py        #   W9：AgentState（add_messages / operator.add reducer）
+    graph_agent.py        #   W9：四节点状态图 / 条件边 / GraphService / 两道熔断
+    mcp_kb.py             #   W9：FastMCP 工具服务 + stdio 工具说明书
   eval/metrics.py         # W7：Recall@k / MRR 等指标
   middleware/request_log.py
 alembic/versions/         # 3 个迁移：建表 / conversations+messages / documents.status
@@ -220,6 +229,9 @@ PYTHONPATH=. uv run python scripts/week6_rag_experiment.py              # W6 裸
 # W7：纯检索评估（零 LLM 成本）与追问改写真实 LLM 对照
 PYTHONPATH=. uv run python scripts/eval_rag.py            # 三档配置，结果写 evals/last_retrieval_metrics.json
 PYTHONPATH=. uv run python scripts/eval_followup.py       # 改写前 vs 改写后 Recall@4
+
+# W9：MCP 工具往返（内存 Client + stdio 子进程，离线零 LLM 成本）
+PYTHONPATH=. uv run python -m scripts.week9_mcp_demo
 ```
 
 > 真实 API key / 真实 LLM 实验需本人在场确认；自动化测试一律用 `tests/fakes.py` 的假实现，不花真实费用。
@@ -243,7 +255,7 @@ W6 加 `documents.status` 时踩过：SQLite 不支持在线加约束，迁移�
 export UV_CACHE_DIR="$PWD/.uv-cache"
 uv run ruff check .          # lint（line-length=100）
 uv run ruff format .         # 格式化
-uv run pytest                # 150 个测试，临时 SQLite + 依赖覆盖，假 LLM / 假向量库 / 假工具客户端
+uv run pytest                # 173 个测试，临时 SQLite + 依赖覆盖，假 LLM / 假向量库 / 假工具客户端
 ```
 
 沙箱环境下 pytest 默认临时目录可能误报 `FileExistsError`，可指定
@@ -314,19 +326,41 @@ uv run pytest                # 150 个测试，临时 SQLite + 依赖覆盖，�
 `api/routes/agent.py`。W5 的 `LLMClient` 与 134 个旧测试一行未改——新开一个 Protocol
 + 新依赖，靠 `dependency_overrides` 换假件。
 
-> 本周全部用 `FakeToolCallingLLM` 跑通逻辑，**未打真实 LLM**（需 key 且需本人在场确认）。
+> 本周逻辑全部用 `FakeToolCallingLLM` 跑通；2026-11-27 已补真实 LLM 冒烟
+> （火山 Coding Plan / `deepseek-v4.1-flash`，4 个用例全过，见 `WEEK8-NOTES` 第六节）。
 > 真实 Function Calling 冒烟留到下次在场时补。
+
+### 第 9 周 · 图编排 Agent（LangGraph 1.x）
+
+| 方法 | 路径 | 请求 | 响应 |
+|---|---|---|---|
+| POST | `/graph/chat` | `message` + 可选 `thread_id` / `prefetch` / `max_rounds`(1~10) | `thread_id` + `status`(done/interrupted) + `answer` + `steps[]` + `interrupt` + `iterations` |
+| POST | `/graph/resume` | `thread_id` + `decision`(approved/denied) | 同 `GraphChatOut`；无待审批点 400 `no_pending_interrupt` |
+| GET | `/graph/state/{thread_id}` | Bearer | `{thread_id, next[], iterations, messages, pending_action}` |
+
+本周交付（踩坑与「为什么」见 [`WEEK9-NOTES`](WEEK9-NOTES.md)）：
+
+- [x] `StateGraph` 显式节点 `retrieve → agent ⇄ tools → confirm`，`add_messages` / `operator.add` reducer
+- [x] `AsyncSqliteSaver` checkpoint 跨请求、跨 saver 实例恢复（lifespan 进程级单例）
+- [x] `interrupt` 人机审批：写操作放在暂停之后，身份只取 `ToolContext`；`thread_id` 按用户隔离且幂等
+- [x] MCP 必修：FastMCP 工具服务 + langchain-mcp-adapters 消费，`owner_id` 由环境变量注入
+- [x] 前端 `features/graph/` 节点时间线 / 审批卡片 / 快照；**173 个测试全过**（150 + 23），ruff 干净
+
+新增模块：`services/graph_state.py`、`services/graph_agent.py`、`services/mcp_kb.py`、
+`api/routes/graph.py`、`scripts/week9_mcp_server.py` / `week9_mcp_demo.py`。
+checkpoint 落 `./.checkpoints/graph.db`（已 gitignore）；W8 的 `LLMClient` / `ToolCallingLLM`
+与 150 个旧测试一行未改，图只换编排、不换工具执行与安全边界。
 
 ## 下一步与已登记的债
 
-**W9 · LangGraph 1.x Agent**：把本周手写循环升级为显式状态图（节点/边/checkpoint），
-危险操作人机审批回路；按 10-22 计划调整，另加半天必修的 MCP 工具接入
-（FastMCP 包一个 `search_knowledge_base`，用 langchain-mcp-adapters 消费）。
+**W10 · SSE 全栈联调**：把 `steps` 改成逐帧推送，前端手写 `fetch + ReadableStream`；
+顺带补齐文件上传、流式悬挂消息落库与 FastAPI BackgroundTasks 真异步。
 
 | 债务 | 排期 | 说明 |
 |---|---|---|
-| 多工具并发执行 | W9+ | 本周因共用同一个 AsyncSession 而串行；拆独立只读 session 后再用 gather |
-| 有副作用工具的人机确认（`interrupt`） | W9 | 本周的工具全部只读 |
+| 多工具并发执行 | W12 | 图节点仍串行；拆独立只读 session 后再用 gather |
+| ~~有副作用工具的人机确认（`interrupt`）~~ | ~~W9~~ | ✅ 已由 confirm 节点 + checkpoint 落地 |
+| MCP 接真实 W7 混合检索（当前为演示语料） | W11 | 独立进程需自建只读连接或走只读 HTTP |
 | ingest 同步执行、大文档一直 processing | W10 | 改 FastAPI BackgroundTasks 真异步闭环；W12 换 ARQ |
 | 文件上传 + 前端多轮/流式 UI、SSE 逐帧推送工具过程 | W10 | doc_loader 已就绪；SSE 手写 fetch + ReadableStream |
 | 流式失败悬挂消息落库、消费 `include_usage` | W10 | 与前端联调同批改 |

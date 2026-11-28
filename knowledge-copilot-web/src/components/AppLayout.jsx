@@ -13,6 +13,7 @@ const NAV_ITEMS = [
   { to: "/documents", label: "我的文档", icon: "📄" },
   { to: "/rag", label: "知识库问答", icon: "🔎", end: true },
   { to: "/tools", label: "工具 Agent", icon: "工", end: true },
+  { to: "/graph", label: "图编排 Agent", icon: "图", end: true },
   { to: "/chat", label: "单轮问答", icon: "💬", end: true },
   { to: "/conversations", label: "多轮会话", icon: "🗂️" },
   { to: "/chat/tags", label: "结构化输出", icon: "🏷️" },

@@ -1,9 +1,9 @@
 # knowledge-copilot-web（知识副驾 · Web 端）
 
 [`../knowledge-copilot`](../knowledge-copilot) FastAPI 后端的配套前端，前后端**同周同步升级**。
-当前覆盖：**第 8 周 · Function Calling**（登录注册、JWT 鉴权、文档 CRUD、属主隔离、管理员页、
-单轮问答、多轮会话、结构化输出、混合检索的知识库问答页，加上工具 Agent 问答页：
-模型自主决定要不要调工具，答案之外展示每一步工具调用过程）。
+当前覆盖：**第 9 周 · LangGraph 图编排**（登录注册、JWT 鉴权、文档 CRUD、属主隔离、管理员页、
+单轮问答、多轮会话、结构化输出、混合检索的知识库问答页、W8 工具 Agent 过程卡片，
+加上 W9 图编排页：节点执行时间线、interrupt 人工审批卡片、checkpoint 快照查看）。
 
 > 第 10 周课程（`../学习文档/week10-streaming-react.md`）会在本工程上演进：
 > SSE 流式问答、打字机渲染、AbortController 中断、Agent 过程可视化——本工程已为此预留位置（见 `src/features/README.md`）。
@@ -65,6 +65,8 @@ src/
     auth.js documents.js admin.js echo.js health.js
     chat.js               # W5：/chat、/chat/tags、/conversations（非流式；SSE 在 W10）
     rag.js                # W6/W7：/rag/ask（answer + sources 引用）
+    tools.js              # W8：/agent/chat（工具循环 steps）
+    graph.js              # W9：/graph/chat、/graph/resume、/graph/state/{thread_id}
   auth/
     AuthContext.jsx       # 登录态：token 持久化 + /auth/me hydrate + RBAC 判断
   components/
@@ -84,6 +86,7 @@ src/
     llm-chat/             # W5：单轮问答 / 多轮会话 / 结构化输出（见 features/README.md）
     rag/                  # W6/W7：知识库问答（混合检索 + sources）
     tools/                # W8：工具 Agent 问答 + 每一步工具调用过程卡片
+    graph/                # W9：图编排问答 + 节点时间线 / 审批卡片 / 快照
   # 后续周次功能落点（features/README.md 里有逐周映射表）
   styles/                 # index.css 设计令牌 + app.css 布局
 ```
@@ -110,6 +113,14 @@ src/
    表示错误已结构化回灌给模型、HTTP 仍是 200。前端只发 `message/history/max_iterations`，
    **不传 user_id**；history 只含 user/assistant，system 提示由服务端注入。
    本周 steps 一次性返回（非流式），SSE 逐帧推送留到 W10。
+9. **图编排（W9）**：`POST /graph/chat` 返回 `thread_id` + `status`（done / interrupted）
+   + `steps[]`（节点级 `iteration/node/detail`）。`thread_id` 是 checkpoint 主键，
+   前端原样保存并在续接、审批、查快照时原样带回；后端自动加 `u{用户id}:` 前缀做属主隔离，
+   且加前缀是**幂等**的（否则回传时会变成 `u1:u1:xxx` 找不到断点）。
+   `status=interrupted` 时 `interrupt.action` 是待确认动作，用 `POST /graph/resume`
+   送 `approved` / `denied`；没有待审批点时后端回 400 `no_pending_interrupt`。
+   `GET /graph/state/{thread_id}` 返回 `next[] / iterations / messages / pending_action`，
+   页面用它展示「图停在哪」。前端依然不传 `user_id`。
 
 ## 质量检查
 

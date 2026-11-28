@@ -26,6 +26,10 @@ const API_INVENTORY = [
   { method: "GET/POST", path: "/conversations/{id}/messages", desc: "会话消息（全量历史拼接）", week: 5, ready: true },
   { method: "POST", path: "/chat/stream", desc: "SSE 流式问答（打字机）", week: 10, ready: false },
   { method: "POST", path: "/rag/ask", desc: "混合检索 RAG 问答（向量+BM25/RRF）", week: 7, ready: true },
+  { method: "POST", path: "/agent/chat", desc: "工具调用闭环（W8 手写 while 循环）", week: 8, ready: true },
+  { method: "POST", path: "/graph/chat", desc: "状态图 Agent（checkpoint / interrupt）", week: 9, ready: true },
+  { method: "POST", path: "/graph/resume", desc: "人工审批后从断点恢复", week: 9, ready: true },
+  { method: "GET", path: "/graph/state/{thread_id}", desc: "checkpoint 快照", week: 9, ready: true },
 ];
 
 const ROADMAP = [
@@ -34,8 +38,8 @@ const ROADMAP = [
   { week: "5", title: "第一个 LLM API", state: "done" },
   { week: "6", title: "Embedding 与向量库", state: "done" },
   { week: "7", title: "RAG 工程化", state: "done" },
-  { week: "8", title: "Function Calling / 工具（当前）", state: "current" },
-  { week: "9", title: "LangGraph Agent", state: "todo" },
+  { week: "8", title: "Function Calling / 工具", state: "done" },
+  { week: "9", title: "LangGraph Agent（当前）", state: "current" },
   { week: "10", title: "SSE + React 全栈联调", state: "todo" },
   { week: "11", title: "可观测性与评测", state: "todo" },
   { week: "12", title: "生产部署", state: "todo" },

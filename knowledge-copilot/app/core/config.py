@@ -61,6 +61,10 @@ class Settings(BaseSettings):
     # 第 7 周：BM25 关键词索引的语料落盘文件（索引本身可由语料重建，只存语料）
     keyword_index_path: str = "./data/bm25_corpus.json"
 
+    # 第 9 周：LangGraph checkpoint 的 SQLite 文件。开发用文件持久化（进程重启能恢复），
+    # 生产应换 PostgresSaver 与业务库同实例；内存版 saver 重启即丢，不能上线。
+    graph_checkpoint_db: str = "./.checkpoints/graph.db"
+
     # 第 7 周：cross-encoder 重排。默认关闭——用 eval 数字证明有收益再开（多一次模型计算）
     rerank_enabled: bool = False
     rerank_model: str = "BAAI/bge-reranker-v2-m3"
