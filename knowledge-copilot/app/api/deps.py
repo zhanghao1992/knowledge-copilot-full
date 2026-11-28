@@ -11,7 +11,7 @@
 
 import uuid
 
-from fastapi import Depends, Header
+from fastapi import Depends, Header, Request
 from fastapi.security import HTTPBearer
 from fastapi.security.http import HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,9 +25,19 @@ from app.models import User
 __all__ = ["get_db", "get_current_user", "require_role", "get_request_id"]
 
 
-def get_request_id(x_request_id: str | None = Header(default=None)) -> str:
-    """优先用客户端/网关传入的 X-Request-Id，没有就生成 uuid。"""
-    return x_request_id or str(uuid.uuid4())
+def get_request_id(
+    request: Request, x_request_id: str | None = Header(default=None)
+) -> str:
+    """链路 id：网关传入 > 中间件生成的 trace id > 兜底 uuid。
+
+    第 11 周让响应体里的 request_id 与 X-Request-Id、trace 的 trace_id 完全一致，
+    用户报一个 id 就能把日志与整条 span 串起来（以前没传 header 时各生成一份）。
+    """
+    return (
+        x_request_id
+        or getattr(request.state, "trace_request_id", "")
+        or str(uuid.uuid4())
+    )
 
 
 # 认证方案选 HTTPBearer 而不是 OAuth2PasswordBearer：

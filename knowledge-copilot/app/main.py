@@ -26,6 +26,7 @@ from app.core.config import settings
 from app.core.errors import AppError
 from app.db import engine
 from app.middleware.request_log import RequestLogMiddleware
+from app.observability import configure_tracer
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -39,6 +40,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """
     # 启动：engine 是全局连接池，在此之前创建即可（首次连接惰性建立）
     logger.info("knowledge-copilot starting (env=%s)", settings.environment)
+    # 第 11 周：按配置装 tracing 后端。默认 noop；选了 langfuse 而 W12 还没接
+    # 实现时 configure_tracer 会明确抛错，绝不让「以为开了观测」变成静默降级。
+    configure_tracer(settings.tracing_backend)
+    logger.info("tracing backend ready: %s", settings.tracing_backend)
 
     # 第 9 周：图编排的 checkpoint 用 SQLite 文件持久化。from_conn_string 是
     # asynccontextmanager，连接必须整个进程生命周期持有；每请求开一次就失去

@@ -4,16 +4,17 @@ AI 全栈 12 周学习的主线项目：一个「喂文档就能问答」的 RAG
 每周往上长一层，路线见上层目录 [`../学习文档/README.md`](../学习文档/README.md)，
 配套前端见 [`../knowledge-copilot-web/README.md`](../knowledge-copilot-web/README.md)。
 
-当前进度：**第 10 周 · SSE 全栈联调 + 异步文档上传（主体完成）**（统一事件协议 →
-流式状态图 → 前端手写 `fetch + ReadableStream` 分帧 → 打字机 / 停止 / 工具时间线 /
-interrupt 卡片；后半轮又有 multipart 拖拽上传 → 202 → BackgroundTasks 真异步索引 →
-`processing/ready/failed` 轮询，以及流式悬挂消息清理与真实 usage 落库）。
-本周细节见「第 10 周 · SSE 流式图问答」与 [`WEEK10-NOTES`](WEEK10-NOTES.md)；
-仅剩真实 LLM 的流式冒烟（需 key 且本人在场）。
+当前进度：**第 11 周 · 观测 / eval 进 CI / 向量库骨架（前三项已落地）**。
+W10 的 SSE 全栈联调与异步文档上传已全部完成（细节见「第 10 周 · SSE 流式图问答」
+与 [`WEEK10-NOTES`](WEEK10-NOTES.md)），仅剩真实 LLM 流式冒烟（需 key 且本人在场）。
 
-**第 11 周已开工**：按计划先交付「可切换的 pgvector 骨架」——后端开关 +
-`PgVectorStore` 实现 + DDL / 搬迁脚本 + 11 个离线单测；**真实 PostgreSQL 的
-召回 A/B 回归按拍板留到 W12**（详见「第 11 周 · pgvector 骨架」）。
+W11 按三次拍板推进，决策与踩坑见 [`WEEK11-NOTES`](WEEK11-NOTES.md)：
+1. **pgvector** 只交付「开关 + 新实现 + DDL / 搬迁脚本 + 离线单测」，真实
+   PostgreSQL 的召回 A/B 回归留 W12 容器化（详见「第 11 周 · pgvector 骨架」）；
+2. **eval 进 CI**：PR 只跑确定性四项，真实 embedding 的检索 eval 放
+   `push main` / 每日夜间 / 手动触发，掉分或噪声召回即 fail，全程零 LLM 费用；
+3. **Langfuse** 先做可插拔 tracing 接口（noop / memory 两个后端），不接云账号、
+   不引入 SDK 硬依赖；W12 拿 key 后只换一个 `Tracer` 实现即可。
 
 上一周：**第 9 周 · LangGraph 图编排**（显式状态图替代 W8 手写循环：节点/条件边 →
 checkpoint 持久化 → interrupt 人机审批 → 从断点 resume；另完成 MCP 半天必修）。
@@ -37,8 +38,8 @@ W7 及以前的检索管线见「RAG 检索管线」，W8 工具循环见「工�
 - **文档解析**：pymupdf（PDF）/ python-docx（docx），为 W10 文件上传铺路
 - Postgres 18（本地 Docker Compose）；测试用临时文件 SQLite
 - LangGraph 1.2.x（状态图）+ `AsyncSqliteSaver`（checkpoint）+ FastMCP 3.x / MCP 1.x（工具协议）
-- ruff（lint）、pytest（当前 **194 个测试全绿**，假 LLM / 假向量库 / 假工具客户端 /
-  内存 checkpoint，离线零费用）
+- ruff（lint）、pytest（当前 **237 个测试全绿**，假 LLM / 假向量库 / 假工具客户端 /
+  内存 checkpoint，离线零费用）；GitHub Actions CI + 本地一键 `scripts/ci-local.sh`
 
 ## 目录结构
 
@@ -86,15 +87,19 @@ app/
     tool_stream.py        #   W10：流式工具调用客户端（tool_calls 分片按 index 累积）
     #   graph_agent.py 的 GraphService.stream() 把 astream 转成事件流；
     #   W9 的 ainvoke 路径不变，get_stream_writer() 在其下是 no-op
-  eval/metrics.py         # W7：Recall@k / MRR 等指标
-  middleware/request_log.py
+  eval/metrics.py          # W7：Recall@k / MRR 等指标
+  observability/tracing.py # W11：可插拔 Tracer / span / 脱敏（noop + memory 后端）
+  middleware/request_log.py # W11：trace 根 + X-Request-Id 统一
 alembic/versions/         # 4 个迁移：建表 / conversations+messages / status / 异步进度
 scripts/week11_pgvector_* # W11：pgvector DDL + Chroma 搬迁脚本（仅 PG 执行，W12 才跑）
+scripts/ci-local.sh       # W11：本地一键复现 CI（含检索 eval 门禁）
 scripts/                  # 实验与评估脚本（见下）
 evals/
   rag_qa.jsonl            # W7 黄金问答集 17 条（12 独立 + 2 追问 + 3 无答案）
   corpus/秘银员工手册.md  # 评估语料
-  last_retrieval_metrics.json   # 上次 eval 结果，供改动前后 diff
+  last_retrieval_metrics.json       # 上次 eval 结果，供改动前后 diff
+  baseline_retrieval_metrics.json   # W11：CI 门禁基线，改检索代码掉分即 fail
+.github/workflows/ci.yml  # W11：ruff / pytest / check:sse / build / 检索 eval
 compose.yml               # 本地 Postgres（宿主 5432 → 容器 5432），容器名 kc-postgres
 .env.example              # 复制成 .env 使用，.env 不进 git
 ```
@@ -302,11 +307,17 @@ W6 加 `documents.status` 时踩过：SQLite 不支持在线加约束，迁移�
 export UV_CACHE_DIR="$PWD/.uv-cache"
 uv run ruff check .          # lint（line-length=100）
 uv run ruff format .         # 格式化
-uv run pytest                # 194 个测试，临时 SQLite + 依赖覆盖，假 LLM / 假向量库 / 假工具客户端
+uv run pytest                # 237 个测试，临时 SQLite + 依赖覆盖，假 LLM / 假向量库 / 假工具客户端
+uv run python -m scripts.eval_rag --check-baseline   # 检索层指标门禁（真实 bge，零 LLM 费用）
 ```
 
 沙箱环境下 pytest 默认临时目录可能误报 `FileExistsError`，可指定
 `uv run pytest --basetemp="$PWD/.pytest-tmp/verify"`（跑完删掉该目录）。
+
+**CI**：`.github/workflows/ci.yml` 三个 job —— PR / push 跑后端 ruff + pytest、
+前端 `check:sse` + build；真实 embedding 的检索 eval 在 push main / 每夜 /
+手动触发时跑，带 HuggingFace 缓存与基线门禁。本地想一次跑齐（含 eval）用
+`bash scripts/ci-local.sh`，口径与 CI 完全一致。全程不需要任何 API key。
 
 ## 已完成清单
 
@@ -425,7 +436,7 @@ checkpoint 落 `./.checkpoints/graph.db`（已 gitignore）；W8 的 `LLMClient`
 - [x] **206 个测试全过**（194 + 12），ruff 干净，`check:sse` 13 组、
   vite build 65 模块 / 239.49 KB（gzip 75.48 KB）
 
-## 第 11 周 · pgvector 骨架（进行中，真库验证留 W12）
+## 第 11 周 · pgvector 骨架（已交付，真库验证留 W12）
 
 按拍板，W11 的 pgvector 只做「开关 + 新实现」，**不接真实 PostgreSQL、不跑召回 A/B**——
 真库要等 W12 换 `pgvector/pgvector:pg18` 镜像才有。
@@ -439,7 +450,8 @@ checkpoint 落 `./.checkpoints/graph.db`（已 gitignore）；W8 的 `LLMClient`
   `week11_pgvector_migrate.py`（`--dry-run` 统计、`apply_migration` 搬迁），
   两者只面向 PG、不进 Alembic / SQLite 测试链
 - [x] 11 个离线单测（SQL 生成 / 属主过滤 / 结果映射 / 开关不静默回退 / 搬迁脚本）；
-  **217 passed**、ruff 干净，前端 `check:sse` 13 组与 build 65 模块照常通过
+  当时 **217 passed**；三组交付后共 **237 passed**，ruff 干净，
+  前端 `check:sse` 13 组与 build 65 模块照常通过
 
 开关语义：切到 `pgvector` 但尚未接真库执行器时**明确报错**，绝不静默回退 Chroma
 （静默回退会让 W12 误以为迁移已生效，课程 §3.5「静默降级」坑）。
@@ -450,14 +462,52 @@ checkpoint 落 `./.checkpoints/graph.db`（已 gitignore）；W8 的 `LLMClient`
 Chroma vs pgvector 的 Recall@4 / MRR A/B 回归。全局 HNSW 索引叠加 `WHERE owner_id`
 过滤可能漏召回，备选按 owner 分区或迭代扫描，**用 eval 数字决定，别拍脑袋**。
 
-本轮**没做**：动 compose / 连真库 / A/B 回归、eval 进 CI、Langfuse tracing、
-成本统计、限流降级、安全自查。
+本组**没做**：动 compose / 连真库 / 召回 A/B 回归（一律留 W12）。
+
+## 第 11 周 · eval 进 CI（已交付）
+
+- [x] `.github/workflows/ci.yml` 三个 job：PR / push 跑后端 ruff + pytest、
+  前端 `check:sse` + build；`retrieval-eval` 在 push main / 每夜 / 手动触发，
+  用真实 bge-small 跑检索层 Recall@4 / MRR 与无答案型空召回，
+  uv / npm / HuggingFace 三层缓存
+- [x] 决策：**PR 不跑真实 embedding**（首次要下模型与 torch，HF 网络抖动不该
+  阻塞合并；离线检索链路由 pytest 覆盖），真实 eval 合入 main 后与每天夜间跑
+- [x] `scripts/eval_rag.py` 新增 `--check-baseline` / `--update-baseline` /
+  `--tolerance` / `--no-report`；基线 `evals/baseline_retrieval_metrics.json`
+  由本地真实 eval 生成（17 题，vector 与 hybrid 的 Recall@4 / MRR 均 1.0，
+  3 条无答案题全空召回），掉分超 0.02 或出现噪声召回即 **exit 1**；
+  报告按日期存 `evals/reports/`（已 gitignore）
+- [x] 10 个门禁纯函数单测（占位行跳过 / 缺配置算违规 / 容差边界）；
+  `scripts/ci-local.sh` 本地一键复现，口径与 CI 一致
+- 全程零 LLM 调用、零 API key，CI 不持有任何密钥
+
+## 第 11 周 · 可插拔 tracing（已交付，Langfuse 云平台留 W12）
+
+- [x] 决策：先做接口，不注册云账号、不装 langfuse SDK。`Tracer` Protocol 只有
+  `start` / `finish` 两个方法；W12 接云免费档只需新写一个实现类并在
+  `configure_tracer()` 注册，业务代码零改动
+- [x] `app/observability/tracing.py`：`noop`（默认，零存储零上报）与 `memory`
+  （本地/测试可 `export()`）两个后端；`span()` / `traced()` 装饰器、
+  ContextVar 请求上下文、`prompt_version` / `user_id` / `feature` 标签
+- [x] 埋点：`http.request`（中间件根 + X-Request-Id 与响应体统一）、
+  `rag.answer` / `rag.hybrid_recall`、`llm.chat` / `llm.stream_chat`
+  （含 TTFT 与真实 usage）、`agent.tool_loop` / `tool.<name>`；
+  异常标 error 且保证 span 收尾，断连取消不吞（W10 的 `CancelledError` 教训）
+- [x] **脱敏边界**：`sanitize` 丢弃 prompt / 文档片段 / 工具参数 / 输出原文 /
+  密钥类键名，超长字符串换成长度，非标量换类型名；异常只记类型不记 message
+- [x] 选 `langfuse` 后端时**明确报错**（提示 W12 接入步骤），绝不静默降级；
+  10 个离线测试覆盖父子层级、脱敏、异常、装饰器与真 HTTP 根 span
+- [ ] W12 补：`LangfuseTracer` + 云免费档 key（只进环境变量）、`llm_usage`
+  表与 `/usage/summary`、成本看板、按 feature 聚合
 
 ## 下一步与已登记的债
 
 **W10 只剩**：真实 LLM 的流式冒烟（需 key 且本人在场；本轮全部离线假件，零费用）。
-W11 已按上节开工；下一组待排：eval 进 CI / Langfuse tracing / 成本统计 /
-限流降级 / 安全自查（另两个待拍板项：Langfuse 用云免费档还是先做可插拔接口、CI 是否启用）。
+
+**W11 已交付三组**：pgvector 骨架、eval 进 CI、可插拔 tracing（两个决策点已定：
+CI 直接建 GitHub Actions，Langfuse 先做接口不接云平台）。下一组待排：用量表 /
+成本看板、韧性（分层超时 / 熔断 / 限流 / 降级）、OWASP 自查与注入对抗、
+prompt 集中与版本化、MCP 接真实混合检索；真库 A/B 与 Langfuse 云接入随 W12。
 
 | 债务 | 排期 | 说明 |
 |---|---|---|
@@ -471,5 +521,8 @@ W11 已按上节开工；下一组待排：eval 进 CI / Langfuse tracing / 成�
 | react-markdown / 代码块高亮、多会话草稿 | W11 选做 | 零 UI 库约定下先做安全文本渲染 |
 | ~~Chroma → pgvector 骨架（开关 + 实现 + DDL/搬迁脚本）~~ | ~~W11~~ | ✅ 已落地，11 个离线单测；真库 A/B 回归留 W12 |
 | pgvector 真库接入 + W7 eval 召回 A/B 回归 | W12 | 换镜像 → 执行 schema.sql → 注入 `SqlExecutor` → `--apply` → 比 Recall@4/MRR |
-| eval 进 CI、Langfuse tracing、成本统计、限流降级、安全自查 | W11 | 待开工；Langfuse 按计划用云免费档，自托管选做 |
+| ~~eval 进 CI~~ | ~~W11~~ | ✅ workflow + 基线门禁；PR 跑确定性四项，合入 main / 每夜跑真实 embedding eval |
+| ~~Langfuse 可插拔 tracing 接口~~ | ~~W11~~ | ✅ noop + memory 双后端，全链路埋点与脱敏；云平台留 W12 |
+| 用量表 / 成本看板、分层超时 / 熔断 / 限流、OWASP 自查与注入对抗 | W11 后半 | 课程范围大，按「完成且上线 > 清单全勾」可顺延 W12 |
+| Langfuse 云免费档接入 + `llm_usage` 表 / `/usage/summary` + 成本看板 | W12 | key 只进环境变量；W11 已备好 `Tracer` 接口与 usage / TTFT 埋点 |
 | PG 版本统一 18 / `pgvector:pg18`、ARQ、Docker、公网部署 | W12 | 北极星：公网可访问 + 2–3 个真人试用 |

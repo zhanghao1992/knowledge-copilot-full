@@ -75,6 +75,16 @@ class Settings(BaseSettings):
     pgvector_dimensions: int = 512
     pgvector_table: str = "document_chunks"
 
+    # 第 11 周：可插拔链路追踪。默认 noop（零存储、零上报、零外部依赖）；
+    # memory 供本地排查与测试断言 span 结构；langfuse 留 W12 接云免费档——
+    # 那时再装 SDK、实现 Tracer.start/finish，三个 key 只从环境变量读，绝不进 git。
+    tracing_backend: Literal["noop", "memory", "langfuse"] = "noop"
+    langfuse_public_key: str = ""
+    langfuse_secret_key: str = ""
+    langfuse_host: str = "https://cloud.langfuse.com"
+    # 提示词版本号随每次 prompt 变更递增，trace 里带版本才能做「改 prompt 前后」对照
+    prompt_version: str = "w11-v1"
+
     # 第 9 周：LangGraph checkpoint 的 SQLite 文件。开发用文件持久化（进程重启能恢复），
     # 生产应换 PostgresSaver 与业务库同实例；内存版 saver 重启即丢，不能上线。
     graph_checkpoint_db: str = "./.checkpoints/graph.db"

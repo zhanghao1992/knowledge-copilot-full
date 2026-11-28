@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import random
+import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -34,6 +35,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.core.config import settings
 from app.core.errors import AppError
+from app.observability import span
 
 SYSTEM_PROMPT = "你是一个简洁的技术助手，用中文回答，不知道就说不知道。"
 
@@ -182,27 +184,42 @@ class OpenAILLMClient:
         if max_tokens is not None:
             kwargs["max_tokens"] = max_tokens
 
-        last_exc: Exception | None = None
-        for attempt in range(MAX_ATTEMPTS):
-            try:
-                resp = await self._client.chat.completions.create(**kwargs)
-            except _RETRYABLE as exc:  # 只对 429/5xx/超时/连接错误退避重试
-                last_exc = exc
-                if attempt < MAX_ATTEMPTS - 1:
-                    await asyncio.sleep(_retry_delay(attempt))
-                    continue
-            except Exception as exc:  # 401/400 等不可重试错误：立即翻译并抛出
-                raise _map_openai_error(exc) from exc
-            else:
-                choice = resp.choices[0]
-                return ChatResult(
-                    content=choice.message.content or "",
-                    finish_reason=choice.finish_reason or "unknown",
-                    prompt_tokens=resp.usage.prompt_tokens if resp.usage else 0,
-                    completion_tokens=resp.usage.completion_tokens if resp.usage else 0,
-                    model=resp.model,
-                )
-        raise _map_openai_error(last_exc)  # type: ignore[arg-type]
+        # W11：整段重试包一条 llm.chat span。属性只放模型 / usage / 次数 / 耗时，
+        # 不放 messages 原文（sanitize 也会把 content/prompt 类键挡掉）。
+        with span("llm.chat", feature="llm", model=settings.llm_model,
+                  temperature=temperature) as s:
+            last_exc: Exception | None = None
+            for attempt in range(MAX_ATTEMPTS):
+                try:
+                    resp = await self._client.chat.completions.create(**kwargs)
+                except _RETRYABLE as exc:  # 只对 429/5xx/超时/连接错误退避重试
+                    last_exc = exc
+                    if attempt < MAX_ATTEMPTS - 1:
+                        await asyncio.sleep(_retry_delay(attempt))
+                        continue
+                except Exception as exc:  # 401/400 等不可重试错误：立即翻译并抛出
+                    raise _map_openai_error(exc) from exc
+                else:
+                    choice = resp.choices[0]
+                    s.set(
+                        attempts=attempt + 1,
+                        prompt_tokens=resp.usage.prompt_tokens if resp.usage else 0,
+                        completion_tokens=(
+                            resp.usage.completion_tokens if resp.usage else 0
+                        ),
+                        finish_reason=choice.finish_reason or "unknown",
+                        model=resp.model,
+                    )
+                    return ChatResult(
+                        content=choice.message.content or "",
+                        finish_reason=choice.finish_reason or "unknown",
+                        prompt_tokens=resp.usage.prompt_tokens if resp.usage else 0,
+                        completion_tokens=(
+                            resp.usage.completion_tokens if resp.usage else 0
+                        ),
+                        model=resp.model,
+                    )
+            raise _map_openai_error(last_exc)  # type: ignore[arg-type]
 
     async def stream_chat(
         self,
@@ -231,20 +248,43 @@ class OpenAILLMClient:
         }
         if max_tokens is not None:
             kwargs["max_tokens"] = max_tokens
-        stream = await self._client.chat.completions.create(**kwargs)
-        async for chunk in stream:
-            # W10 后半轮：真正把 include_usage 换来的最后一帧用起来。
-            # 这条 chunk 的 choices 通常是空列表，以前被直接 continue 丢掉了，
-            # 导致多轮流式落库只能写 tiktoken 估算值（不是计费依据）。
-            usage = getattr(chunk, "usage", None)
-            if usage_sink is not None and usage is not None:
-                usage_sink["prompt_tokens"] = usage.prompt_tokens or 0
-                usage_sink["completion_tokens"] = usage.completion_tokens or 0
-            if not chunk.choices:
-                continue
-            delta = chunk.choices[0].delta
-            if delta and delta.content:
-                yield delta.content
+        # W11：流式一条 span，记录 TTFT（首 token 延迟）、输出字符数与真实 usage。
+        # 生成器被客户端取消时 finally 仍会收尾 span；CancelledError 不做捕获。
+        with span("llm.stream_chat", feature="llm", model=settings.llm_model) as s:
+            stream = await self._client.chat.completions.create(**kwargs)
+            chars = 0
+            ttft_recorded = False
+            prompt_tokens = 0
+            completion_tokens = 0
+            async for chunk in stream:
+                # W10 后半轮：真正把 include_usage 换来的最后一帧用起来。
+                # 这条 chunk 的 choices 通常是空列表，以前被直接 continue 丢掉了，
+                # 导致多轮流式落库只能写 tiktoken 估算值（不是计费依据）。
+                usage = getattr(chunk, "usage", None)
+                if usage is not None:
+                    prompt_tokens = usage.prompt_tokens or 0
+                    completion_tokens = usage.completion_tokens or 0
+                    if usage_sink is not None:
+                        usage_sink["prompt_tokens"] = prompt_tokens
+                        usage_sink["completion_tokens"] = completion_tokens
+                if not chunk.choices:
+                    continue
+                delta = chunk.choices[0].delta
+                if delta and delta.content:
+                    if not ttft_recorded:
+                        ttft_recorded = True
+                        s.set(
+                            ttft_ms=round(
+                                time.perf_counter() * 1000 - s.span.start_ms, 3
+                            )
+                        )
+                    chars += len(delta.content)
+                    yield delta.content
+            s.set(
+                completion_chars=chars,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+            )
 
     async def structured(self, content: str, schema: type[BaseModel]) -> BaseModel:
         """让模型输出符合 schema 的结构化数据。

@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.models import Document, User
+from app.observability import span, traced
 from app.services.context_budget import fit_context
 from app.services.embedding import get_embedding_client
 from app.services.keyword_index import KeywordHit, adaptive_min_score, get_keyword_index
@@ -90,22 +91,28 @@ def hybrid_recall(question: str, owner_id: int, q_embedding: list[float]):
     全量融合池上重排（cross-encoder 可能救回名次靠后的真相关块），所以把门控
     单独留到 apply_consensus_gate。
     """
-    vector_hits = _vector_hits_to_scored(filter_vector_hits(
-        get_vector_store().search(
-            query_embedding=q_embedding, owner_id=owner_id, top_k=RECALL_K
+    with span("rag.hybrid_recall", feature="rag", owner_id=owner_id) as s:
+        vector_hits = _vector_hits_to_scored(filter_vector_hits(
+            get_vector_store().search(
+                query_embedding=q_embedding, owner_id=owner_id, top_k=RECALL_K
+            )
+        ))
+        # BM25 这一路先放宽到自适应下限进融合（小库里罕见词绝对分天然低）
+        keyword_index = get_keyword_index()
+        keyword_floor = adaptive_min_score(
+            keyword_index.doc_count(owner_id), settings.keyword_min_score
         )
-    ))
-    # BM25 这一路先放宽到自适应下限进融合（小库里罕见词绝对分天然低）
-    keyword_index = get_keyword_index()
-    keyword_floor = adaptive_min_score(
-        keyword_index.doc_count(owner_id), settings.keyword_min_score
-    )
-    keyword_hits = _keyword_hits_to_scored(filter_keyword_hits(
-        keyword_index.search(query=question, owner_id=owner_id, top_k=RECALL_K),
-        min_score=keyword_floor,
-    ))
-    fused = reciprocal_rank_fusion(vector_hits, keyword_hits)
-    return fused, vector_hits, keyword_hits
+        keyword_hits = _keyword_hits_to_scored(filter_keyword_hits(
+            keyword_index.search(query=question, owner_id=owner_id, top_k=RECALL_K),
+            min_score=keyword_floor,
+        ))
+        fused = reciprocal_rank_fusion(vector_hits, keyword_hits)
+        s.set(
+            vector_hits=len(vector_hits),
+            keyword_hits=len(keyword_hits),
+            fused=len(fused),
+        )
+        return fused, vector_hits, keyword_hits
 
 
 def apply_consensus_gate(fused, vector_hits, keyword_hits) -> list[ScoredChunk]:
@@ -140,6 +147,7 @@ def _dedupe_to_parents(candidates: list[ScoredChunk], keyword_index) -> list[Sco
     return list(parents.values())
 
 
+@traced("rag.answer", feature="rag")
 async def answer_question(
     db: AsyncSession,
     user: User,

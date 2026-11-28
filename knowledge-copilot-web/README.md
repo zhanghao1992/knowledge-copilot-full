@@ -9,6 +9,10 @@ W8 工具 Agent、W9 图编排，加上本周的流式问答页：手写 `fetch 
 
 > 本周课程见 `../学习文档/week10-streaming-react.md`，实现细节与真机记录见
 > 后端 `WEEK10-NOTES.md`。仅剩 Markdown 富文本渲染（选做）与真实 LLM 流式冒烟。
+>
+> W11 后端已交付 pgvector 骨架、eval 进 CI 与可插拔 tracing（细节见后端
+> `README.md` / `WEEK11-NOTES.md`）；**本轮无前端代码改动**，但 CI 已把
+> `npm run check:sse` 与 `npm run build` 纳入每次 PR 的必过门禁。
 
 ## 技术栈
 

@@ -23,6 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.observability import span, traced
 from app.services.tool_client import ToolCallingLLM
 from app.services.tools import ToolContext, build_tool_specs, execute_tool
 
@@ -123,6 +124,7 @@ def build_initial_messages(
     return messages
 
 
+@traced("agent.tool_loop", feature="agent")
 async def run_tool_loop(
     *,
     message: str,
@@ -175,7 +177,11 @@ async def run_tool_loop(
 
         # ④ 逐个执行并回灌。本周串行，原因见模块 docstring 第 4 条。
         for call in resp.tool_calls:
-            content, ok = await execute_tool(call.name, call.arguments, ctx)
+            # W11：每个工具一条 span。只记工具名 / 轮次 / 成功与否 / 结果长度，
+            # 参数与结果原文可能含文档内容，sanitize 会挡掉，这里索性不传。
+            with span(f"tool.{call.name}", feature="tool", iteration=iteration) as ts:
+                content, ok = await execute_tool(call.name, call.arguments, ctx)
+                ts.set(ok=ok, result_chars=len(content))
             messages.append(
                 {
                     "role": "tool",
