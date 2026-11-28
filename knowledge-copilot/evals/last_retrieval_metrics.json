@@ -13,8 +13,8 @@
   },
   {
     "config": "hybrid+rerank",
-    "n": 12,
-    "recall@4": 1.0,
-    "mrr": 1.0
+    "n": "-",
+    "recall@4": "(未启用)",
+    "mrr": "APP_RERANK_ENABLED=true"
   }
 ]

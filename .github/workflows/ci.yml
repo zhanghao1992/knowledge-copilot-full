@@ -1,0 +1,92 @@
+name: CI
+
+# 第 11 周「eval 进 CI」。设计原则：
+# - PR 只跑确定性检查（ruff / pytest / check:sse / build），几分钟内给反馈，
+#   不依赖外部网络下载模型，HF 抖动不能阻塞合并；
+# - 真实 bge-small 的检索层 eval 放在 push main / 每日夜间 / 手动触发，
+#   带 HuggingFace 缓存 + 基线门禁（掉分超容差即 fail）；
+# - 全程不调用问答 LLM、不需要任何 API key，零 token 成本、零密钥入 CI。
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # 每天 UTC 18:00（北京时间 02:00）跑一次真实模型 eval
+    - cron: "0 18 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: 后端 ruff + pytest
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: knowledge-copilot
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: knowledge-copilot/uv.lock
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      # 测试库是每用例独立的 SQLite 文件，不需要起 Postgres 服务
+      - run: uv run pytest -q
+
+  frontend:
+    name: 前端 SSE 分帧回归 + 构建
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: knowledge-copilot-web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: knowledge-copilot-web/package-lock.json
+      - run: npm ci
+      - run: npm run check:sse
+      - run: npm run build
+
+  retrieval-eval:
+    name: 检索层 eval 门禁（真实 embedding，零 LLM 费用）
+    # PR 不跑：首次要下 bge-small-zh-v1.5 与 torch 依赖，网络抖动会刷红；
+    # pytest 已覆盖离线检索链路，PR 的确定性检查足够。
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: knowledge-copilot
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: knowledge-copilot/uv.lock
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-${{ runner.os }}-bge-small-zh-v15-v1
+          restore-keys: |
+            hf-${{ runner.os }}-
+      - run: uv sync --frozen
+      # 只测检索层：Recall@4 / MRR + 无答案型空召回，不调问答 LLM
+      - run: uv run python -m scripts.eval_rag --check-baseline --no-report

@@ -11,6 +11,12 @@
         uv run python -m scripts.eval_rag   # 开重排对照（会下载 cross-encoder）
 若不用 -m 也可：PYTHONPATH=. HF_ENDPOINT=... uv run python scripts/eval_rag.py
 
+第 11 周进 CI 后新增三个开关（互不冲突）：
+    uv run python -m scripts.eval_rag --update-baseline   # 人工确认数字后更新基线
+    uv run python -m scripts.eval_rag --check-baseline    # 掉分/噪声超线 -> exit 1
+    bash scripts/ci-local.sh                             # 本地一键复现 CI
+结果按日期存档到 evals/reports/（本地产物，已 gitignore）；门禁零 LLM 调用。
+
 对每个问题跑三种检索配置并打印 Recall@4 / MRR：
     1. vector       纯向量（W6 基线）
     2. hybrid       向量 + BM25 的 RRF 融合
@@ -28,8 +34,10 @@ evals/last_retrieval_metrics.json，方便和上一次结果直接 diff。
 且在「精确编号类」子集上明显更高；无答案型问题全部显示「OK 空」。
 """
 
+import argparse
 import json
 import sys
+from datetime import date
 from pathlib import Path
 
 from app.eval.metrics import evaluate_retrieval
@@ -48,6 +56,12 @@ CORPUS = EVALS / "corpus"
 QA_FILE = EVALS / "rag_qa.jsonl"
 TOP_K = 4
 RECALL_K = 20
+# 第 11 周「eval 进 CI」：基线门禁 + 按日期存档报告。
+# 只比检索层指标（不调 LLM、零费用）；阈值留 0.02 容差，避免浮点抖动刷红。
+BASELINE = EVALS / "baseline_retrieval_metrics.json"
+REPORTS = EVALS / "reports"
+COMPARED_METRICS = ("recall@4", "mrr")
+DEFAULT_TOLERANCE = 0.02
 
 
 def load_cases() -> list[dict]:
@@ -163,12 +177,66 @@ def section_from_scored(item):
     return item.section
 
 
+def compare_with_baseline(rows, baseline, tolerance: float = DEFAULT_TOLERANCE) -> list[str]:
+    """纯函数：本次指标 vs 基线，返回违规描述列表（空列表 = 门禁通过）。
+
+    设计取舍：
+    - 只比较基线里登记过的 config × 指标，新增配置不会让门禁意外变严；
+    - 未启用 rerank 时该行是字符串「(未启用)」，跳过而不是当成 0 分；
+    - 允许 tolerance 的下降，避免模型/分词库小版本抖动把 CI 刷红；
+    - 本次缺某个配置或指标不可计分，一律算违规（防止「干脆不跑」蒙混过关）。
+    """
+    current = {row.get("config"): row for row in rows}
+    violations: list[str] = []
+    for base in baseline:
+        config = base.get("config")
+        row = current.get(config)
+        if row is None:
+            violations.append(f"缺少配置 {config} 的本次指标")
+            continue
+        for key in COMPARED_METRICS:
+            expected, actual = base.get(key), row.get(key)
+            if not isinstance(expected, (int, float)) or isinstance(expected, bool):
+                continue  # 基线里是「(未启用)」这类占位，不参与门禁
+            if not isinstance(actual, (int, float)) or isinstance(actual, bool):
+                violations.append(f"{config}.{key} 本次不可计分：{actual!r}")
+                continue
+            if actual < expected - tolerance:
+                violations.append(
+                    f"{config}.{key} 掉分：{actual:.3f} < "
+                    f"基线 {expected:.3f} − 容差 {tolerance:.3f}"
+                )
+    return violations
+
+
+def write_report(rows, meta: dict) -> Path:
+    """按日期把本次指标存档，方便事后 diff「改 prompt 前后」的数字。"""
+    REPORTS.mkdir(parents=True, exist_ok=True)
+    path = REPORTS / f"{date.today().isoformat()}.json"
+    path.write_text(
+        json.dumps({"date": date.today().isoformat(), "metrics": rows, **meta},
+                   ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return path
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description="RAG 检索层评测（不调用问答 LLM，零费用）")
+    parser.add_argument("--check-baseline", action="store_true", help="掉分超容差则退出码 1")
+    parser.add_argument("--update-baseline", action="store_true", help="把本次结果写成新基线")
+    parser.add_argument("--tolerance", type=float, default=DEFAULT_TOLERANCE)
+    parser.add_argument("--no-report", action="store_true", help="不写按日期存档的报告")
+    return parser.parse_args(argv)
+
+
 def main() -> int:
     """跑全部检索配置 × 各题型子集，打印指标表并把结果落盘供 diff，返回进程退出码。"""
     from app.core.config import settings
     from app.services.embedding import LocalBGEEmbeddingClient
     from app.services.rerank import LocalCrossEncoderReranker
 
+    args = parse_args()
     cases = load_cases()
     answerable = [c for c in cases if c.get("expected_section")]
     # 追问型问题缺少上文时直检必然差（要靠 query rewrite，见 eval_followup.py），
@@ -217,9 +285,12 @@ def main() -> int:
 
     # 无答案型：三路检索都应命中 0 块（否则模型容易被噪声诱导硬编）
     print("\n== 无答案型问题的空召回检查 ==")
+    noisy_cases: list[str] = []
     for c in unanswerable:
         hits = retrievers["hybrid"](c["question"])
         flag = "OK 空" if not hits else f"⚠️ 有 {len(hits)} 块噪声"
+        if hits:
+            noisy_cases.append(c["question"])
         print(f"  [{flag}] {c['question']}")
 
     # 追问型：改写前 vs 改写后的召回对比（需要 LLM，默认只打印原问题结果）
@@ -235,6 +306,40 @@ def main() -> int:
         json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     print("\n指标已写入 evals/last_retrieval_metrics.json")
+
+    if not args.no_report:
+        report = write_report(
+            rows,
+            {
+                "cases": len(cases),
+                "standalone": len(standalone),
+                "followups": len(followups),
+                "unanswerable": len(unanswerable),
+                "noisy_unanswerable": noisy_cases,
+                "rerank_enabled": settings.rerank_enabled,
+            },
+        )
+        print(f"报告已存档 {report.relative_to(ROOT)}")
+
+    if args.update_baseline:
+        BASELINE.write_text(
+            json.dumps(rows, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        print(f"基线已更新 {BASELINE.relative_to(ROOT)}（提交前请人工确认数字）")
+
+    if args.check_baseline:
+        if not BASELINE.exists():
+            print(f"❌ 缺少基线 {BASELINE.relative_to(ROOT)}，先跑一次 --update-baseline")
+            return 2
+        baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
+        violations = compare_with_baseline(rows, baseline, args.tolerance)
+        violations += [f"无答案型问题出现噪声召回：{q}" for q in noisy_cases]
+        if violations:
+            print(f"❌ eval 门禁未通过（{len(violations)} 项）：")
+            for item in violations:
+                print(f"   - {item}")
+            return 1
+        print(f"✅ eval 门禁通过（容差 {args.tolerance}，掉分与噪声均为 0）")
     return 0
 
 
