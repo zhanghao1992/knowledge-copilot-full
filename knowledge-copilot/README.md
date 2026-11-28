@@ -11,6 +11,10 @@ interrupt 卡片；后半轮又有 multipart 拖拽上传 → 202 → Background
 本周细节见「第 10 周 · SSE 流式图问答」与 [`WEEK10-NOTES`](WEEK10-NOTES.md)；
 仅剩真实 LLM 的流式冒烟（需 key 且本人在场）。
 
+**第 11 周已开工**：按计划先交付「可切换的 pgvector 骨架」——后端开关 +
+`PgVectorStore` 实现 + DDL / 搬迁脚本 + 11 个离线单测；**真实 PostgreSQL 的
+召回 A/B 回归按拍板留到 W12**（详见「第 11 周 · pgvector 骨架」）。
+
 上一周：**第 9 周 · LangGraph 图编排**（显式状态图替代 W8 手写循环：节点/条件边 →
 checkpoint 持久化 → interrupt 人机审批 → 从断点 resume；另完成 MCP 半天必修）。
 W1–W9 前后端同周同步，接口契约以 `app/schemas.py` + 前端 `docs/api-mapping.md` 为唯一事实来源。
@@ -61,7 +65,8 @@ app/
     llm.py                #   W5：AsyncOpenAI、错误分类、有限重试、结构化输出
     chat_service.py       #   W5：多轮会话编排
     embedding.py          #   W6：本地 bge，同步 CPU 推理用 to_thread 不堵事件循环
-    vector_store.py       #   W6：Chroma 持久化 + 内存实现（测试用）
+    vector_store.py       #   W6：Chroma 持久化 + 内存实现（测试用）；W11 加后端开关
+    pgvector_store.py     #   W11：pgvector 实现（SQL 执行器可注入，真库留 W12）
     chunking.py           #   W6/W7：字符滑窗 → 结构化父子块（#/## 标题切节）
     ingest_service.py     #   W6/W7：切块 → embedding → 两套索引；W10 加后台任务状态机
     keyword_index.py      #   W7：BM25Okapi + jieba、按 owner 文档数自适应下限
@@ -83,7 +88,8 @@ app/
     #   W9 的 ainvoke 路径不变，get_stream_writer() 在其下是 no-op
   eval/metrics.py         # W7：Recall@k / MRR 等指标
   middleware/request_log.py
-alembic/versions/         # 3 个迁移：建表 / conversations+messages / documents.status
+alembic/versions/         # 4 个迁移：建表 / conversations+messages / status / 异步进度
+scripts/week11_pgvector_* # W11：pgvector DDL + Chroma 搬迁脚本（仅 PG 执行，W12 才跑）
 scripts/                  # 实验与评估脚本（见下）
 evals/
   rag_qa.jsonl            # W7 黄金问答集 17 条（12 独立 + 2 追问 + 3 无答案）
@@ -104,6 +110,11 @@ compose.yml               # 本地 Postgres（宿主 5432 → 容器 5432），�
 - `messages`：id、conversation_id（CASCADE）、role、content、prompt_tokens、completion_tokens、created_at
 - 关系库之外还有两套独立存储：Chroma 向量库（`./chroma_db`）与 BM25 语料
   （`./data/bm25_corpus.json`）。**删文档必须三处都清，没有跨库事务**——DELETE 路由里先清索引再删关系行。
+- W11 预备的 `document_chunks`（**仅 PostgreSQL，未在 SQLite 建表**）：doc_id /
+  owner_id / chunk_idx / text / section / section_path / char_start /
+  `embedding vector(512)` + HNSW 余弦索引。DDL 见
+  `scripts/week11_pgvector_schema.sql`；**不进 Alembic 链**，因为测试库是 SQLite、
+  `create_all` 不认识 `vector` 类型。
 
 ## 接口一览（前缀统一 `/api/v1`）
 
@@ -224,7 +235,7 @@ export UV_CACHE_DIR="$PWD/.uv-cache"        # 避开 ~/.cache/uv 的权限坑
 uv sync
 cp .env.example .env                        # 按需改 APP_DATABASE_URL / APP_SECRET_KEY / APP_LLM_API_KEY
 docker compose up -d db                     # 本地 Postgres：宿主 5432 → 容器 5432
-uv run alembic upgrade head                 # 建表（3 个迁移）
+uv run alembic upgrade head                 # 建表（4 个迁移；pgvector DDL 另见 week11_*.sql，不在此链）
 uv run uvicorn app.main:app --reload --port 8001
 #   Swagger：http://127.0.0.1:8001/docs（前端 Vite 代理默认指向 8001）
 ```
@@ -414,10 +425,39 @@ checkpoint 落 `./.checkpoints/graph.db`（已 gitignore）；W8 的 `LLMClient`
 - [x] **206 个测试全过**（194 + 12），ruff 干净，`check:sse` 13 组、
   vite build 65 模块 / 239.49 KB（gzip 75.48 KB）
 
+## 第 11 周 · pgvector 骨架（进行中，真库验证留 W12）
+
+按拍板，W11 的 pgvector 只做「开关 + 新实现」，**不接真实 PostgreSQL、不跑召回 A/B**——
+真库要等 W12 换 `pgvector/pgvector:pg18` 镜像才有。
+
+- [x] `settings.vector_backend`（`chroma` / `pgvector`，**默认 chroma**）+ 维度 / 表名配置；
+  `get_vector_store()` 按开关挑实现，`rag_service` / `ingest_service` 一行未改
+- [x] `services/pgvector_store.py`：满足现有 `VectorStore` Protocol；属主隔离写死在
+  `WHERE owner_id`、`<=>` 余弦距离 + `ORDER BY distance`、先删后插幂等重灌、
+  写入前校验维度 / NaN。**同步 `SqlExecutor` 可注入**，SQL 语义全部离线可测
+- [x] `scripts/week11_pgvector_schema.sql`（扩展 / 表 / HNSW 索引）与
+  `week11_pgvector_migrate.py`（`--dry-run` 统计、`apply_migration` 搬迁），
+  两者只面向 PG、不进 Alembic / SQLite 测试链
+- [x] 11 个离线单测（SQL 生成 / 属主过滤 / 结果映射 / 开关不静默回退 / 搬迁脚本）；
+  **217 passed**、ruff 干净，前端 `check:sse` 13 组与 build 65 模块照常通过
+
+开关语义：切到 `pgvector` 但尚未接真库执行器时**明确报错**，绝不静默回退 Chroma
+（静默回退会让 W12 误以为迁移已生效，课程 §3.5「静默降级」坑）。
+
+**W12 接真库还差四步**：① compose 换 `pgvector/pgvector:pg18`；② 执行 schema.sql；
+③ 实现 `SqlExecutor`（psycopg 同步驱动 + `to_thread` 避免堵事件循环，或把
+`VectorStore` Protocol 整体升级成 async）；④ 跑 `--apply` 搬迁，再用 W7 eval 集做
+Chroma vs pgvector 的 Recall@4 / MRR A/B 回归。全局 HNSW 索引叠加 `WHERE owner_id`
+过滤可能漏召回，备选按 owner 分区或迭代扫描，**用 eval 数字决定，别拍脑袋**。
+
+本轮**没做**：动 compose / 连真库 / A/B 回归、eval 进 CI、Langfuse tracing、
+成本统计、限流降级、安全自查。
+
 ## 下一步与已登记的债
 
 **W10 只剩**：真实 LLM 的流式冒烟（需 key 且本人在场；本轮全部离线假件，零费用）。
-之后进入 W11（Chroma → pgvector、eval 进 CI、Langfuse tracing）。
+W11 已按上节开工；下一组待排：eval 进 CI / Langfuse tracing / 成本统计 /
+限流降级 / 安全自查（另两个待拍板项：Langfuse 用云免费档还是先做可插拔接口、CI 是否启用）。
 
 | 债务 | 排期 | 说明 |
 |---|---|---|
@@ -429,5 +469,7 @@ checkpoint 落 `./.checkpoints/graph.db`（已 gitignore）；W8 的 `LLMClient`
 | ~~流式失败悬挂消息落库、消费 `include_usage`~~ | ~~W10 后半~~ | ✅ 断连/失败清悬挂 user 消息；真实 usage 落库 |
 | 真实 LLM 流式冒烟 | W10 收尾 | 需 key 且本人在场；本轮全离线假件，零费用 |
 | react-markdown / 代码块高亮、多会话草稿 | W11 选做 | 零 UI 库约定下先做安全文本渲染 |
-| Chroma → pgvector 迁移、eval 进 CI、Langfuse tracing | W11 | 用 W7 eval 集做召回回归 |
+| ~~Chroma → pgvector 骨架（开关 + 实现 + DDL/搬迁脚本）~~ | ~~W11~~ | ✅ 已落地，11 个离线单测；真库 A/B 回归留 W12 |
+| pgvector 真库接入 + W7 eval 召回 A/B 回归 | W12 | 换镜像 → 执行 schema.sql → 注入 `SqlExecutor` → `--apply` → 比 Recall@4/MRR |
+| eval 进 CI、Langfuse tracing、成本统计、限流降级、安全自查 | W11 | 待开工；Langfuse 按计划用云免费档，自托管选做 |
 | PG 版本统一 18 / `pgvector:pg18`、ARQ、Docker、公网部署 | W12 | 北极星：公网可访问 + 2–3 个真人试用 |

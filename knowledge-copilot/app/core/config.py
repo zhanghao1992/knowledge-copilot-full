@@ -6,6 +6,8 @@
 分层位置：core 横切件，全项目通过 `from app.core.config import settings` 读同一个单例。
 """
 
+from typing import Literal
+
 from dotenv import load_dotenv
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -60,6 +62,18 @@ class Settings(BaseSettings):
     vector_db_path: str = "./chroma_db"
     # 第 7 周：BM25 关键词索引的语料落盘文件（索引本身可由语料重建，只存语料）
     keyword_index_path: str = "./data/bm25_corpus.json"
+
+    # 第 11 周：向量库后端开关。W11 只交付「可切换骨架」——PgVectorStore 实现 +
+    # DDL / 搬迁脚本 + 离线单测；**真实 PostgreSQL + pgvector 的召回 A/B 回归留 W12**
+    # （要等 W12 换 pgvector/pgvector:pg18 镜像、接入同步执行器后才有真库可验）。
+    # 默认 chroma：现有行为、206 个测试、磁盘索引全部零改动。
+    # 注意：切到 pgvector 但尚未接执行器时会明确报错，绝不静默回退到 Chroma——
+    # 静默回退会让 W12 误以为迁移已生效（课程 §3.5「静默降级」坑）。
+    vector_backend: Literal["chroma", "pgvector"] = "chroma"
+    # 必须与 embedding_model 的输出维度一致（bge-small-zh-v1.5 = 512）；
+    # 换模型要重建表 + 全量 reindex，只改数字会让新旧向量混在一个空间里。
+    pgvector_dimensions: int = 512
+    pgvector_table: str = "document_chunks"
 
     # 第 9 周：LangGraph checkpoint 的 SQLite 文件。开发用文件持久化（进程重启能恢复），
     # 生产应换 PostgresSaver 与业务库同实例；内存版 saver 重启即丢，不能上线。

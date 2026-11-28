@@ -277,12 +277,22 @@ _store: VectorStore | None = None
 
 
 def get_vector_store() -> VectorStore:
-    """进程级单例（Chroma 客户端持有连接/索引缓存，不每次请求新建）。"""
+    """进程级单例；第 11 周起按 settings.vector_backend 挑选实现。
+
+    默认 chroma：行为与 W6 以来完全一致。切到 pgvector 时委托
+    `pgvector_store.build_pgvector_store()`；W11 尚未接真库执行器，会明确报错，
+    绝不静默回退（静默回退会让 W12 以为迁移已生效）。
+    """
     global _store
     if _store is None:
         from app.core.config import settings
 
-        _store = ChromaVectorStore(settings.vector_db_path)
+        if settings.vector_backend == "pgvector":
+            from app.services.pgvector_store import build_pgvector_store
+
+            _store = build_pgvector_store()
+        else:
+            _store = ChromaVectorStore(settings.vector_db_path)
     return _store
 
 
