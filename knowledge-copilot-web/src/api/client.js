@@ -103,7 +103,8 @@ function extractFieldErrors(detail) {
   return Object.keys(result).length > 0 ? result : undefined;
 }
 
-function buildError(status, data) {
+/** 导出的原因：W10 手写 XHR 上传也要复用同一套错误信封解析，别复制一份。 */
+export function buildError(status, data) {
   const envelope = data;
 
   // 1) 后端统一业务错误：{"error": {"code", "message"}}

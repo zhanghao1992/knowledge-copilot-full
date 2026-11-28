@@ -684,3 +684,94 @@
     padding: 18px;
   }
 }
+
+/* ---- W10 后半轮：文档拖拽上传 / 索引进度 ---------------------------------- */
+.doc-upload-card {
+  margin-bottom: 16px;
+  padding: 16px;
+}
+
+.doc-dropzone {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px 20px;
+  border: 1.5px dashed var(--color-border-strong);
+  border-radius: var(--radius);
+  background: var(--color-surface-muted);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.doc-dropzone:hover,
+.doc-dropzone:focus-visible,
+.doc-dropzone.is-dragging {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+  outline: none;
+}
+
+.doc-dropzone-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-size: 18px;
+}
+
+.doc-dropzone-input {
+  display: none;
+}
+
+.doc-upload-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.doc-upload-item {
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+}
+
+.doc-upload-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.doc-upload-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-progress {
+  height: 6px;
+  width: 100%;
+  margin-top: 6px;
+  border-radius: 999px;
+  background: var(--color-border);
+  overflow: hidden;
+}
+
+.doc-progress-bar {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-primary);
+  transition: width 0.25s ease;
+}
+
+.doc-progress.is-danger .doc-progress-bar {
+  background: var(--color-danger);
+}

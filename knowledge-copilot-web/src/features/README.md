@@ -48,12 +48,25 @@
 - `scripts/check-sse-protocol.mjs`（`npm run check:sse`）把 11 种切块大小的
   半包回归固化下来，改分帧逻辑一键复验。
 
+### W10 后半轮 `pages/documents/`（异步上传，复用原页面不另建 feature）
+
+- `DocumentsPage.jsx` → `POST /documents/upload`（202）/ `GET /documents/{id}/status`
+  / `POST /documents/{id}/reindex`：点击或拖拽多选、上传百分比、三态 badge +
+  `index_progress` 进度条、失败原因与「重建索引」。
+- `src/api/documents.js` 的 `uploadDocument()` 用 XHR 拿上传进度，
+  `getDocumentStatus()` / `reindexDocument()` 走统一 fetch；`ACCEPTED_SUFFIXES` 与
+  `MAX_UPLOAD_BYTES` 常量在前端先拦一道，后端仍做权威校验（413 / 415）。
+- 轮询：把列表里所有 `processing` 行合并成**一个** interval，`terminal` 收敛后停，
+  卸载清 timer；上传中的 XHR 由 `AbortController` 取消。
+- `styles/app.css` 追加 `.doc-dropzone` / `.doc-progress*` 一组样式，沿用设计令牌，
+  未引入任何 UI 库。
+
 ## 预定结构（随课程推进逐周创建）
 
 | 周次 | 目录 | 对应后端 | 前端要点（见 学习文档/week10-streaming-react.md） |
 |---|---|---|---|
 | ~~W5~~ ✅ | ~~`features/llm-chat/`~~ | ~~首个 LLM 调用路由（OpenAI 兼容）~~ | 已完成：单轮 / 多轮 / 结构化输出三个页面（见上） |
-| W6/W7 ✅ | `features/rag/` | embedding + 向量库 + 混合检索 | 已完成：RAG 问答 + sources；文件上传/状态轮询留 W10 |
+| W6/W7 ✅ | `features/rag/` | embedding + 向量库 + 混合检索 | 已完成：RAG 问答 + sources；文件上传/状态轮询已在 W10 后半轮落地 |
 | W8 ✅ | `features/tools/` | function calling | 已完成：工具 Agent 问答 + steps 过程卡片 + history 滑窗演示 |
 | W9 ✅ | `features/graph/` | LangGraph 状态图 + checkpoint | 已完成：节点时间线 / interrupt 审批 / 快照（见上） |
 | W10 ✅ | `features/stream/` | `/graph/chat/stream` SSE | 已落地：打字机 / 停止 / 时间线 / 审批卡片（见上） |
@@ -72,8 +85,9 @@
   react-markdown 富文本渲染按「零 UI 库」约定登记为选做。
 - 危险操作确认卡片在 W9 的 `features/graph/` 落地，W10 已改成 `event: interrupt`
   帧驱动、复用原 thread_id 的 `/graph/resume/stream` 同对话恢复。
-- 还没做：文档拖拽上传 + processing/ready/failed 轮询、BackgroundTasks 真异步、
-  多会话草稿保留、长对话上翻不强制吸底。
+- 后半轮已落地（在 `src/pages/documents/`，不另建 feature）：拖拽上传 + XHR 上传进度、
+  `processing/ready/failed` 三态轮询、失败重建索引；后端 BackgroundTasks 真异步索引。
+  还没做：多会话草稿保留、长对话上翻不强制吸底、Markdown 富文本渲染。
 
 ## 同步步骤速查（每周做后端时）
 

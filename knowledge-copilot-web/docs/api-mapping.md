@@ -56,13 +56,27 @@
 | 方法 | 路径 | 请求 | 响应 | 失败 |
 |---|---|---|---|---|
 | GET | `/documents?skip=&limit=` | Bearer | 200 `Page[DocumentOut]`，limit 默认 20、上限 100 | 401 |
-| POST | `/documents` | `{title:1..200, content?:""≤50000}` | 201 `DocumentOut` | 401 / 422 |
+| POST | `/documents` | `{title:1..200, content?:""≤50000}` | 201 `DocumentOut`（同步索引，W4 契约保留） | 401 / 422 |
+| POST | `/documents/upload` | multipart `file` + 可选 `title` | **202** `DocumentAcceptedOut` → 轮询 `/status` | 401 / 413 / 415 / 422 |
+| GET | `/documents/{id}/status` | Bearer | 200 `DocumentStatusOut`（无正文，轮询用） | 401 / **404** |
+| POST | `/documents/{id}/reindex` | Bearer | **202** `DocumentAcceptedOut` | 401 / **404** / 400 `document_empty` |
 | GET | `/documents/{id}` | Bearer | 200 `DocumentOut` | **404 `document_not_found`（不存在与越权同响应）** |
 | PATCH | `/documents/{id}` | `{title?:string, content?:string}`，缺省/null 不改 | 200 `DocumentOut` | 401 / 404 / 422 |
 | DELETE | `/documents/{id}` | Bearer | 204 空体 | 401 / 404 |
 
-`DocumentOut = {id, title, content, owner_id}`。
-铁律：请求体不出现 `owner_id`；owner 以后端 JWT 解出的 `current_user.id` 为准。
+```
+DocumentOut        = {id, title, content, owner_id, status,
+                      index_progress, chunk_count, index_error, source_filename}
+DocumentAcceptedOut= {id, title, status:"processing", index_progress:0,
+                      poll_url, message}
+DocumentStatusOut  = {id, status, index_progress, chunk_count,
+                      index_error, source_filename, terminal, poll_after_ms}
+```
+
+W10 后半轮字段都为「只增不减」：`index_progress` / `chunk_count` 有默认值，
+旧调用方与手工构造的 ORM 对象照样能序列化。三条新接口详细契约见第 8 节。
+铁律：请求体不出现 `owner_id`；owner 以后端 JWT 解出的 `current_user.id` 为准；
+`status` 由服务端状态机写入，前端**只读**，传了也会被忽略。
 
 ### admin（W4）
 `app/api/routes/admin.py` ↔ `src/api/admin.js` ↔ `src/pages/admin/AdminUsersPage.jsx`
@@ -126,8 +140,13 @@
 
 - **W5 LLM**（已完成）：`src/api/chat.js` + `src/features/llm-chat/` 三个页面；
   非流式先行，错误走统一错误体（W5 另有两个老格式 SSE 端点，见第 1 节）。
-- **W6 上传**：后端若用 multipart，client 需新增 `postForm`（FormData 不设 Content-Type）；
-  异步任务状态建议复用 `badge` 语义：`processing`(warning) / `ready`(success) / `failed`(danger)。
+- **W10 后半轮上传（已落地）**：`src/api/documents.js` 的 `uploadDocument()` 用
+  `XMLHttpRequest` 而非统一 `fetch`——fetch 至今没有**上传**进度事件（只有响应体
+  `ReadableStream`），百分比只能靠 `xhr.upload.onprogress`。这是唯一绕开
+  `http.request` 的接口，所以 token / 401 / 错误信封都显式复用 `client.js` 的
+  同一套辅助函数，认证与错误处理不出现两套事实来源；FormData 不设 Content-Type，
+  让浏览器自动补 boundary。状态 badge 按 `processing`(warning) / `ready`(success)
+  / `failed`(danger) 语义实现，详见第 8 节。
 - **W10 SSE**（已落地）：`src/api/sseProtocol.js`（纯分帧）+ `sse.js`（手写
   `fetch + ReadableStream`）+ `stream.js`，事件契约
   `meta/token/sources/tool/interrupt/error/done` 见第 7 节。
@@ -202,3 +221,46 @@
   `confirm` 的 `running` 事件在 resume 时会再来一次，不去重时间线会重复显示。
 - 安全：模型输出不可信，一律 `{text}` 文本节点渲染，不用 `dangerouslySetInnerHTML`
   / `rehype-raw`；`thread_id` 仍由服务端加 `u{用户id}:` 前缀隔离。
+
+## 8. W10 后半轮：异步上传与索引状态机（`src/api/documents.js` + `pages/documents/`）
+
+| 方法 | 路径 | 请求 | 成功响应 | 失败 |
+|---|---|---|---|---|
+| POST | `/documents/upload` | `multipart/form-data`：`file`（必填，.md/.markdown/.txt/.pdf/.docx，≤10 MB）+ `title`（可选 ≤200） | **202** `DocumentAcceptedOut` | 401 / 413 `file_too_large` / 415 不支持的扩展名 / 422 |
+| GET | `/documents/{id}/status` | Bearer | 200 `DocumentStatusOut` | 401 / **404 `document_not_found`**（越权与不存在同响应） |
+| POST | `/documents/{id}/reindex` | Bearer | **202** `DocumentAcceptedOut` | 401 / **404** / 400 `document_empty`（正文为空，重试无意义） |
+
+**为什么是 202 而不是 201**：只创建了一行 `status=processing` 的占位记录，
+切块 / embedding 还没做。202 响应里的 `poll_url` 让前端不必自己拼地址，拿到就开始轮询。
+
+状态机（服务端写，前端只读）：
+
+```
+processing(0 已接收 → 10 重新排队 / 20 解析完成 → 50 切块+embedding)
+    → ready(100, chunk_count>0)
+    └─ 任意一步抛错 → failed(index_error=原因, 前端可点「重建索引」)
+```
+
+每一步进度都在**独立短事务里提交**——未提交的改动对另一条轮询连接不可见，
+前端会一直看到旧值。解析（pymupdf / python-docx）和 embedding 都走
+`asyncio.to_thread` / `aembed_texts`，不堵事件循环。
+
+**实测踩到的坑**：FastAPI 0.143 里 `get_db` 这个 yield 依赖要等 BackgroundTasks
+跑完才退出，请求级写事务会一直占着；后台任务用另一条连接 UPDATE 同一行必然
+`database is locked`。所以上传 / 重排两条路由完全不用请求级 session，改用
+`session_factory` 开短事务、显式提交后再排任务；后台只拿 `doc_id` / `owner_id` /
+文件字节这些不可变值（传 ORM 对象会 `DetachedInstanceError`）。
+
+前端轮询约定：
+
+- 列表里所有 `status === "processing"` 的行合并成一次定时轮询，**不是一行一个 interval**。
+- `terminal === true` 时停轮询；`processing` 时按服务端建议的 `poll_after_ms`（1200 ms）续问。
+- 组件卸载 / 页面切走必须清掉 timer；上传中的 XHR 用 `AbortController` 取消。
+- 上传进度（0–100%）来自 `xhr.upload.onprogress`，与后台索引进度是两个概念，
+  列表里展示的是后者的 `index_progress`。
+
+同批修掉的 W5 遗留债：`POST /conversations/{id}/stream` 在流失败 / 断连时
+由生成器 `finally` 删除本轮悬挂的 user 消息，不留半截对话；正常结束时消费
+`include_usage` 的真实 usage 落库（拿不到才回退 tiktoken 估算）。
+`stream_chat` 新增可选 `usage_sink: dict[str,int]`（调用方传入的可变字典，
+流式客户端把末尾 usage chunk 写进去），W5 的非流式路径零改动。

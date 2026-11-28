@@ -1,13 +1,14 @@
 # knowledge-copilot-web（知识副驾 · Web 端）
 
 [`../knowledge-copilot`](../knowledge-copilot) FastAPI 后端的配套前端，前后端**同周同步升级**。
-当前覆盖：**第 10 周 · SSE 全栈联调（进行中）**（登录注册、JWT 鉴权、文档 CRUD、
-属主隔离、管理员页、单轮问答、多轮会话、结构化输出、混合检索知识库问答、
+当前覆盖：**第 10 周 · SSE 全栈联调 + 异步文档上传（主体完成）**（登录注册、JWT 鉴权、
+文档 CRUD、属主隔离、管理员页、单轮问答、多轮会话、结构化输出、混合检索知识库问答、
 W8 工具 Agent、W9 图编排，加上本周的流式问答页：手写 `fetch + ReadableStream`
-逐帧分帧、打字机、停止生成、工具过程时间线、interrupt 确认卡片、引用角标、失败重试）。
+逐帧分帧、打字机、停止生成、工具过程时间线、interrupt 确认卡片、引用角标、失败重试；
+后半轮又补上文档拖拽上传、XHR 上传进度、`processing/ready/failed` 三态轮询与失败重建索引）。
 
-> 本周课程见 `../学习文档/week10-streaming-react.md`，实现细节与三条真机记录见
-> 后端 `WEEK10-NOTES.md`。文档上传 / 状态轮询、Markdown 富文本渲染留到 W10 后半轮。
+> 本周课程见 `../学习文档/week10-streaming-react.md`，实现细节与真机记录见
+> 后端 `WEEK10-NOTES.md`。仅剩 Markdown 富文本渲染（选做）与真实 LLM 流式冒烟。
 
 ## 技术栈
 
@@ -64,7 +65,8 @@ src/
   api/
     client.js             # fetch 封装：Bearer 注入、统一错误、401 全局登出
                           # （接口形状对照后端 schemas.py，见 docs/api-mapping.md）
-    auth.js documents.js admin.js echo.js health.js
+    auth.js admin.js echo.js health.js
+    documents.js          # W4 CRUD + W10 异步上传/状态轮询/重建索引（XHR 上传进度）
     chat.js               # W5：/chat、/chat/tags、/conversations（含两个老格式 SSE 端点）
     rag.js                # W6/W7：/rag/ask（answer + sources 引用）
     tools.js              # W8：/agent/chat（工具循环 steps）
@@ -84,7 +86,7 @@ src/
   pages/
     auth/                 # 登录、注册
     DashboardPage.jsx     # 总览：健康状态 + 接口×前端覆盖清单 + 12 周路线
-    documents/            # 我的文档（REST 五接口完整闭环）
+    documents/            # 我的文档（CRUD + 拖拽上传 / 进度 / 三态轮询 / 失败重试）
     admin/                # 用户管理（仅 admin）
     echo/                 # /echo /hello /health 接口演练
   features/
@@ -94,7 +96,7 @@ src/
     graph/                # W9：图编排问答 + 节点时间线 / 审批卡片 / 快照
     stream/               # W10：SSE 流式问答（打字机 / 停止 / 时间线 / 审批卡片）
   scripts/
-    check-sse-protocol.mjs # W10：半包/粘包回归（11 种切块大小，零依赖）
+    check-sse-protocol.mjs # W10：半包/粘包回归（13 组，零依赖，直接 import 生产代码）
   # 后续周次功能落点（features/README.md 里有逐周映射表）
   styles/                 # index.css 设计令牌 + app.css 布局
 ```
@@ -136,6 +138,15 @@ src/
     `meta.thread_id` 必须保存，`interrupt` 卡片 resume 时原样带回（换 id 找不到断点）。
     点「停止生成」用 `AbortController.abort()`，后端 `request.is_disconnected()` 会
     取消上游模型调用。模型输出一律文本节点渲染，不用 `dangerouslySetInnerHTML`。
+11. **异步文档上传（W10 后半轮）**：`POST /documents/upload` 走 multipart，
+    返回 **202 而非 201**（只建了 `processing` 占位行，索引还没做），响应里的
+    `poll_url` 直接拿去轮询 `GET /documents/{id}/status`；`terminal=true` 才停，
+    `processing` 时按 `poll_after_ms` 续问。列表中所有 processing 行**合并成一次
+    定时轮询**，组件卸载清 timer。`src/api/documents.js` 的 `uploadDocument()` 用
+    `XMLHttpRequest` 而非统一 fetch——fetch 没有上传进度事件，百分比只能靠
+    `xhr.upload.onprogress`；token / 401 / 错误信封仍复用 `client.js` 同一套辅助。
+    失败行给「重建索引」按钮（`POST /documents/{id}/reindex`），正文为空时后端回 400。
+    完整契约见 `docs/api-mapping.md` 第 8 节。
 
 ## 质量检查
 
