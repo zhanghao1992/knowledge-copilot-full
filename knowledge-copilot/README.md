@@ -4,7 +4,7 @@ AI 全栈 12 周学习的主线项目：一个「喂文档就能问答」的 RAG
 每周往上长一层，路线见上层目录 [`../学习文档/README.md`](../学习文档/README.md)，
 配套前端见 [`../knowledge-copilot-web/README.md`](../knowledge-copilot-web/README.md)。
 
-当前进度：**第 11 周 · 观测 / eval 进 CI / 向量库骨架（前三项已落地）**。
+当前进度：**第 12 周 · Langfuse 云观测已接入；W11 观测 / eval 进 CI / 向量库骨架已落地**。
 W10 的 SSE 全栈联调与异步文档上传已全部完成（细节见「第 10 周 · SSE 流式图问答」
 与 [`WEEK10-NOTES`](WEEK10-NOTES.md)），仅剩真实 LLM 流式冒烟（需 key 且本人在场）。
 
@@ -13,8 +13,9 @@ W11 按三次拍板推进，决策与踩坑见 [`WEEK11-NOTES`](WEEK11-NOTES.md)
    PostgreSQL 的召回 A/B 回归留 W12 容器化（详见「第 11 周 · pgvector 骨架」）；
 2. **eval 进 CI**：PR 只跑确定性四项，真实 embedding 的检索 eval 放
    `push main` / 每日夜间 / 手动触发，掉分或噪声召回即 fail，全程零 LLM 费用；
-3. **Langfuse** 先做可插拔 tracing 接口（noop / memory 两个后端），不接云账号、
-   不引入 SDK 硬依赖；W12 拿 key 后只换一个 `Tracer` 实现即可。
+3. **Langfuse** W11 先做可插拔 tracing 接口（noop / memory），W12 已补
+   `LangfuseTracer` 上云：langfuse 5.x OTLP 上报、父子 span 对齐、
+   usage / 脱敏映射；凭据只进环境变量（详见「第 12 周 · Langfuse 云接入」）。
 
 上一周：**第 9 周 · LangGraph 图编排**（显式状态图替代 W8 手写循环：节点/条件边 →
 checkpoint 持久化 → interrupt 人机审批 → 从断点 resume；另完成 MCP 半天必修）。
@@ -38,7 +39,8 @@ W7 及以前的检索管线见「RAG 检索管线」，W8 工具循环见「工�
 - **文档解析**：pymupdf（PDF）/ python-docx（docx），为 W10 文件上传铺路
 - Postgres 18（本地 Docker Compose）；测试用临时文件 SQLite
 - LangGraph 1.2.x（状态图）+ `AsyncSqliteSaver`（checkpoint）+ FastMCP 3.x / MCP 1.x（工具协议）
-- ruff（lint）、pytest（当前 **237 个测试全绿**，假 LLM / 假向量库 / 假工具客户端 /
+- langfuse 5.x（OTel 原生 SDK）：可插拔 tracing 的云后端，默认 `noop` 不启用
+- ruff（lint）、pytest（当前 **251 个测试全绿**，假 LLM / 假向量库 / 假工具客户端 /
   内存 checkpoint，离线零费用）；GitHub Actions CI + 本地一键 `scripts/ci-local.sh`
 
 ## 目录结构
@@ -88,11 +90,13 @@ app/
     #   graph_agent.py 的 GraphService.stream() 把 astream 转成事件流；
     #   W9 的 ainvoke 路径不变，get_stream_writer() 在其下是 no-op
   eval/metrics.py          # W7：Recall@k / MRR 等指标
-  observability/tracing.py # W11：可插拔 Tracer / span / 脱敏（noop + memory 后端）
+  observability/tracing.py  # W11：可插拔 Tracer / span / 脱敏（noop + memory）
+  observability/langfuse_tracer.py # W12：Langfuse 云后端（OTLP 上报 + 脱敏）
   middleware/request_log.py # W11：trace 根 + X-Request-Id 统一
 alembic/versions/         # 4 个迁移：建表 / conversations+messages / status / 异步进度
 scripts/week11_pgvector_* # W11：pgvector DDL + Chroma 搬迁脚本（仅 PG 执行，W12 才跑）
 scripts/ci-local.sh       # W11：本地一键复现 CI（含检索 eval 门禁）
+scripts/week12_langfuse_smoke.py # W12：Langfuse 本地 OTLP / 真云链路冒烟
 scripts/                  # 实验与评估脚本（见下）
 evals/
   rag_qa.jsonl            # W7 黄金问答集 17 条（12 独立 + 2 追问 + 3 无答案）
@@ -307,12 +311,13 @@ W6 加 `documents.status` 时踩过：SQLite 不支持在线加约束，迁移�
 export UV_CACHE_DIR="$PWD/.uv-cache"
 uv run ruff check .          # lint（line-length=100）
 uv run ruff format .         # 格式化
-uv run pytest                # 237 个测试，临时 SQLite + 依赖覆盖，假 LLM / 假向量库 / 假工具客户端
+uv run pytest                # 251 个测试，临时 SQLite + 依赖覆盖，假 LLM / 假向量库 / 假工具客户端
 uv run python -m scripts.eval_rag --check-baseline   # 检索层指标门禁（真实 bge，零 LLM 费用）
 ```
 
 沙箱环境下 pytest 默认临时目录可能误报 `FileExistsError`，可指定
-`uv run pytest --basetemp="$PWD/.pytest-tmp/verify"`（跑完删掉该目录）。
+`uv run pytest --basetemp="$PWD/.pytest-tmp/verify"`（该目录已被 .gitignore 忽略；
+`ci-local.sh` 用带 PID 的唯一 basetemp，不需要 `rm -rf` 清场）。
 
 **CI**：`.github/workflows/ci.yml` 三个 job —— PR / push 跑后端 ruff + pytest、
 前端 `check:sse` + build；真实 embedding 的检索 eval 在 push main / 每夜 /
@@ -450,8 +455,8 @@ checkpoint 落 `./.checkpoints/graph.db`（已 gitignore）；W8 的 `LLMClient`
   `week11_pgvector_migrate.py`（`--dry-run` 统计、`apply_migration` 搬迁），
   两者只面向 PG、不进 Alembic / SQLite 测试链
 - [x] 11 个离线单测（SQL 生成 / 属主过滤 / 结果映射 / 开关不静默回退 / 搬迁脚本）；
-  当时 **217 passed**；三组交付后共 **237 passed**，ruff 干净，
-  前端 `check:sse` 13 组与 build 65 模块照常通过
+  当时 **217 passed**；W11 三组交付后 **237 passed**，W12 接 Langfuse 后
+  **251 passed**，ruff 干净，前端 `check:sse` 13 组与 build 65 模块照常通过
 
 开关语义：切到 `pgvector` 但尚未接真库执行器时**明确报错**，绝不静默回退 Chroma
 （静默回退会让 W12 误以为迁移已生效，课程 §3.5「静默降级」坑）。
@@ -481,33 +486,70 @@ Chroma vs pgvector 的 Recall@4 / MRR A/B 回归。全局 HNSW 索引叠加 `WHE
   `scripts/ci-local.sh` 本地一键复现，口径与 CI 一致
 - 全程零 LLM 调用、零 API key，CI 不持有任何密钥
 
-## 第 11 周 · 可插拔 tracing（已交付，Langfuse 云平台留 W12）
+## 第 11 周 · 可插拔 tracing（已交付，W12 已接云）
 
-- [x] 决策：先做接口，不注册云账号、不装 langfuse SDK。`Tracer` Protocol 只有
-  `start` / `finish` 两个方法；W12 接云免费档只需新写一个实现类并在
-  `configure_tracer()` 注册，业务代码零改动
-- [x] `app/observability/tracing.py`：`noop`（默认，零存储零上报）与 `memory`
-  （本地/测试可 `export()`）两个后端；`span()` / `traced()` 装饰器、
-  ContextVar 请求上下文、`prompt_version` / `user_id` / `feature` 标签
+- [x] 决策：W11 先做接口，`Tracer` Protocol 只有 `start` / `finish`；W12 新增
+  `LangfuseTracer` 并在 `configure_tracer()` 注册，业务埋点一行未改
+- [x] `app/observability/tracing.py`：`noop`（默认，零存储零上报）、`memory`
+  （本地/测试可 `export()`）与 W12 的 `langfuse` 三个后端；`span()` / `traced()`
+  装饰器、ContextVar 请求上下文、`prompt_version` / `user_id` / `feature` 标签
 - [x] 埋点：`http.request`（中间件根 + X-Request-Id 与响应体统一）、
   `rag.answer` / `rag.hybrid_recall`、`llm.chat` / `llm.stream_chat`
   （含 TTFT 与真实 usage）、`agent.tool_loop` / `tool.<name>`；
   异常标 error 且保证 span 收尾，断连取消不吞（W10 的 `CancelledError` 教训）
 - [x] **脱敏边界**：`sanitize` 丢弃 prompt / 文档片段 / 工具参数 / 输出原文 /
   密钥类键名，超长字符串换成长度，非标量换类型名；异常只记类型不记 message
-- [x] 选 `langfuse` 后端时**明确报错**（提示 W12 接入步骤），绝不静默降级；
-  10 个离线测试覆盖父子层级、脱敏、异常、装饰器与真 HTTP 根 span
-- [ ] W12 补：`LangfuseTracer` + 云免费档 key（只进环境变量）、`llm_usage`
-  表与 `/usage/summary`、成本看板、按 feature 聚合
+- [x] 选 `langfuse` 但缺凭据 / 缺 SDK 时**明确报错**，绝不静默降级；
+  11 个离线测试覆盖父子层级、脱敏、异常、装饰器与真 HTTP 根 span
+- [x] W12 已补：`LangfuseTracer` + 云免费档接入（key 只进环境变量）、
+  13 个离线单测、本地 OTLP 端到端冒烟（见下一节）
+- [ ] W12 后半：`llm_usage` 表与 `/usage/summary`、成本看板、按 feature 聚合
+
+## 第 12 周 · Langfuse 云接入（已交付，真云冒烟待 key）
+
+- [x] `langfuse 5.x`（OTel 原生）进依赖；`app/observability/langfuse_tracer.py`
+  实现 W11 的 `Tracer` Protocol，业务埋点一行未改
+- [x] **映射**：`http.request` / `rag.answer` → span、`rag.hybrid_recall` →
+  retriever、`llm.*` → generation、`tool.*` → tool、`agent.*` → agent；
+  `prompt_tokens` / `completion_tokens` → `usage_details`，`prompt_version` →
+  version，异常 → `level=ERROR` + 异常类型名
+- [x] **trace 对齐**：任意 `X-Request-Id` 经 sha256 映射成 W3C 32-hex trace id；
+  子 span 用「父 observation 的 SDK id」作 parent，云端父子树与本地一致；
+  原始 request id 与云端 id 都进 metadata，便于按报障 id 反查
+- [x] **脱敏**：只上报已 `sanitize()` 的标量；events 只报名称不带参数；异常只报
+  类型不报 message；prompt / 文档片段 / 工具参数 / 输出原文一律不外传
+- [x] **修 W11 脱敏误杀**：原 `sanitize()` 按 `"token"` 子串拦截，把
+  `prompt_tokens` / `completion_tokens` 一起丢掉，usage 从未真正进过 span；
+  改成整数白名单放行、字符串仍拦截，云端成本面板才有真实数字
+- [x] **观测不能拖垮业务**：SDK 的 start / update / end 异常都告警并跳过上报，
+  span 照常收尾；但「配了 langfuse 却缺凭据 / 缺 SDK」在启动期 fail fast
+- [x] `main.py` lifespan 退出时 `shutdown_tracer()` 冲刷缓冲，避免末尾 trace 丢失
+- [x] 本地端到端：`scripts/week12_langfuse_smoke.py --local` 起 mock OTLP 端点，
+  解码真实 SDK 的 gzip OTLP 包，断言 3 条 span / trace 一致 / 父子链接 /
+  generation usage / 脱敏共 7 项，exit 0，**不需要云账号**
+
+启用（凭据只进环境变量或本机 `.env`，绝不进 git / CI）：
+
+```bash
+export APP_TRACING_BACKEND=langfuse
+export APP_LANGFUSE_PUBLIC_KEY=pk-lf-...   # 云控制台 Settings → API Keys
+export APP_LANGFUSE_SECRET_KEY=sk-lf-...
+# export APP_LANGFUSE_HOST=https://cloud.langfuse.com  # EU 默认，US 换 us.cloud...
+uv run python -m scripts.week12_langfuse_smoke --auth-check   # 真云冒烟
+```
+
+`--local` 不需要任何 key；云模式可选 `--auth-check` 先验凭据。冒烟打一条
+3 span 的 trace，打印 `X-Request-Id` 与 32-hex `trace_id`，到控制台 Traces 搜索即可。
+真云首次连通验证需本人在场提供 key（本轮未拿到，故只做了本地端到端）。
 
 ## 下一步与已登记的债
 
 **W10 只剩**：真实 LLM 的流式冒烟（需 key 且本人在场；本轮全部离线假件，零费用）。
 
-**W11 已交付三组**：pgvector 骨架、eval 进 CI、可插拔 tracing（两个决策点已定：
-CI 直接建 GitHub Actions，Langfuse 先做接口不接云平台）。下一组待排：用量表 /
-成本看板、韧性（分层超时 / 熔断 / 限流 / 降级）、OWASP 自查与注入对抗、
-prompt 集中与版本化、MCP 接真实混合检索；真库 A/B 与 Langfuse 云接入随 W12。
+**W11 已交付三组**，**W12 已接 Langfuse 云**（本地 OTLP 端到端验证通过，
+真云冒烟待 key）。下一组待排：用量表 / 成本看板、韧性（分层超时 / 熔断 /
+限流 / 降级）、OWASP 自查与注入对抗、prompt 集中与版本化、MCP 接真实混合检索；
+pgvector 真库 A/B 仍随 W12。
 
 | 债务 | 排期 | 说明 |
 |---|---|---|
@@ -522,7 +564,8 @@ prompt 集中与版本化、MCP 接真实混合检索；真库 A/B 与 Langfuse 
 | ~~Chroma → pgvector 骨架（开关 + 实现 + DDL/搬迁脚本）~~ | ~~W11~~ | ✅ 已落地，11 个离线单测；真库 A/B 回归留 W12 |
 | pgvector 真库接入 + W7 eval 召回 A/B 回归 | W12 | 换镜像 → 执行 schema.sql → 注入 `SqlExecutor` → `--apply` → 比 Recall@4/MRR |
 | ~~eval 进 CI~~ | ~~W11~~ | ✅ workflow + 基线门禁；PR 跑确定性四项，合入 main / 每夜跑真实 embedding eval |
-| ~~Langfuse 可插拔 tracing 接口~~ | ~~W11~~ | ✅ noop + memory 双后端，全链路埋点与脱敏；云平台留 W12 |
-| 用量表 / 成本看板、分层超时 / 熔断 / 限流、OWASP 自查与注入对抗 | W11 后半 | 课程范围大，按「完成且上线 > 清单全勾」可顺延 W12 |
-| Langfuse 云免费档接入 + `llm_usage` 表 / `/usage/summary` + 成本看板 | W12 | key 只进环境变量；W11 已备好 `Tracer` 接口与 usage / TTFT 埋点 |
+| ~~Langfuse 可插拔 tracing 接口~~ | ~~W11~~ | ✅ noop + memory 双后端，全链路埋点与脱敏；W12 已补第三个云后端 |
+| ~~Langfuse 云免费档接入~~ | ~~W12~~ | ✅ `LangfuseTracer` + OTLP 上报 + 本地端到端冒烟；真云冒烟待 key |
+| `llm_usage` 表 / `/usage/summary` + 成本看板 | W12 后半 | W11/W12 已备好真实 usage / TTFT 埋点，缺落库与聚合接口 |
+| 分层超时 / 熔断 / 限流、OWASP 自查与注入对抗 | W11 后半 | 课程范围大，按「完成且上线 > 清单全勾」可顺延 W12 |
 | PG 版本统一 18 / `pgvector:pg18`、ARQ、Docker、公网部署 | W12 | 北极星：公网可访问 + 2–3 个真人试用 |

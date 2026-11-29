@@ -16,8 +16,9 @@ uv run ruff check .
 
 echo "=== [2/5] 后端 pytest ==="
 mkdir -p "$PWD/.pytest-tmp"
-uv run pytest -q --disable-warnings --basetemp="$PWD/.pytest-tmp/ci-local"
-rm -rf "$PWD/.pytest-tmp"
+# basetemp 带进程号保证唯一：不再用 rm -rf 清场（受限环境会拦批量删除，
+# 也可能误删并行任务的临时文件）。残留目录已被 .gitignore 忽略。
+uv run pytest -q --disable-warnings --basetemp="$PWD/.pytest-tmp/ci-local-$$"
 
 echo "=== [3/5] 前端 SSE 分帧回归 ==="
 cd "$WEB"

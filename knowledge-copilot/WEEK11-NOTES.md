@@ -2,7 +2,8 @@
 
 > 三次拍板：① pgvector 只做「开关 + 新实现」，真实 PG 验证留 W12；
 > ② CI 直接建 GitHub Actions，但 PR 不跑真实 embedding；
-> ③ Langfuse 先做可插拔 tracing 接口，不注册云账号、不装 SDK。
+> ③ Langfuse 先做可插拔 tracing 接口，不注册云账号、不装 SDK
+> （W12 已按这个接口补上云后端，见后端 README「第 12 周」）。
 > 本轮全部离线可复现，零 LLM 费用、零密钥落盘。
 
 ## 一、交付分组
@@ -53,13 +54,14 @@ uv run python -m scripts.eval_rag --update-baseline      # 人工确认数字后
 uv run python -m scripts.eval_rag --check-baseline       # 门禁
 ```
 
-## 四、决策 3：Langfuse 先做接口，不接云平台
+## 四、决策 3：Langfuse 先做接口，不接云平台（W12 已补云后端）
 
-`Tracer` Protocol 只有 `start` / `finish` 两个方法。W12 拿云免费档 key 后
-只需写一个 `LangfuseTracer` 并在 `configure_tracer()` 注册，业务代码零改动。
+`Tracer` Protocol 只有 `start` / `finish` 两个方法。W12 已按这个约定新增
+`LangfuseTracer` 并在 `configure_tracer()` 注册，业务埋点一行未改——接口价值兑现。
 
-- 后端：`noop`（默认，零存储零上报）/ `memory`（本地排查与测试 `export()`）；
-  选 `langfuse` 时**明确报错**并打印 W12 接入步骤，不静默降级；
+- 后端：`noop`（默认，零存储零上报）/ `memory`（本地排查与测试 `export()`）/
+  `langfuse`（W12：langfuse 5.x OTLP 上报）；缺凭据 / 缺 SDK 仍**明确报错**，
+  不静默降级；
 - 埋点：`http.request` 根 → `rag.answer` / `rag.hybrid_recall` →
   `llm.chat` / `llm.stream_chat`（TTFT、真实 usage）→
   `agent.tool_loop` / `tool.<name>`；标签含 `user_id` / `feature` /
@@ -98,7 +100,9 @@ uv run python -m scripts.eval_rag --check-baseline       # 门禁
 读法：`trace_id` 就是用户报障时给的 id；线上一次 RAG 问答会在同一
 `trace_id` 下多出 `rag.answer` / `rag.hybrid_recall` / `llm.chat` 子 span，
 用 `parent_span_id` 串成耗时树，正好定位「慢在检索还是慢在模型」。
-本轮还没接真实平台，所以没有云端 trace 链接；W12 补上后这里换成真链接。
+本轮还没接真实平台，所以上面是本地 `memory` 后端的导出，没有云端 trace 链接。
+W12 已补 `LangfuseTracer`：本地 OTLP 端到端冒烟能验证同一条 trace 树；真云链接
+待拿到云 key 跑 `scripts/week12_langfuse_smoke.py --auth-check` 后补。
 
 ## 五、踩坑记录
 
@@ -114,12 +118,17 @@ uv run python -m scripts.eval_rag --check-baseline       # 门禁
    当成 0 分会把 CI 永久刷红；缺配置则相反要判违规。
 5. **numpy 真值歧义 / 校验顺序**（A 组）：`embeddings or []` 遇 ndarray 抛错；
    维度校验原在 DELETE 之后，坏向量会静默丢索引。都已修并加回归。
+6. **W11 脱敏误杀 token 计数（W12 接云时才发现）**：`sanitize()` 把键名含
+   `"token"` 的字段一律丢弃，`llm.chat` / `llm.stream_chat` 里
+   `set(prompt_tokens=...)` 从来没真正进过 span，云端 `usage_details` 恒为空。
+   W12 改成整数白名单放行（`prompt/completion/total_tokens`），字符串值仍拦截。
 
 ## 六、验证
 
 ```
 ruff check .                                    → All checks passed
 pytest                                         → 237 passed（206 旧 + 11 + 10 + 10）
+W12 接 Langfuse 后                             → 251 passed（+1 脱敏回归 +13 云后端单测）
 npm run check:sse                              → 13 组全过
 npm run build                                  → 65 modules，239.49 KB / gzip 75.48 KB
 scripts.eval_rag --check-baseline              → exit 0（掉分与噪声均为 0）
@@ -129,7 +138,8 @@ scripts.week11_pgvector_migrate --dry-run      → 5 篇 / 12 块，维度全 51
 ## 七、W12 与 W11 后半轮待办
 
 - W12：换 `pgvector/pgvector:pg18` → 执行 schema.sql → 注入 `SqlExecutor` →
-  `--apply` 搬迁 + Recall@4 / MRR A/B；Langfuse 云免费档接入；
+  `--apply` 搬迁 + Recall@4 / MRR A/B；~~Langfuse 云免费档接入~~ ✅ 已交付
+  （本地 OTLP 端到端冒烟通过，真云冒烟待云 key）；
 - W11 后半（按「完成且上线 > 清单全勾」可顺延）：`llm_usage` 表与
   `/usage/summary`、成本看板、分层超时 / 熔断 / 限流 / 降级、
   OWASP LLM Top 10 自查与注入对抗、prompt 集中与版本化、
