@@ -1,8 +1,9 @@
-"""第 11 周：可插拔链路追踪（Langfuse 接口预留，本轮不接真实平台）。
+"""第 11 周：可插拔链路追踪；第 12 周接入 Langfuse 云。
 
-决策：W11 只交付「接口 + 可观测行为」，不注册云账号、不引入 langfuse SDK 硬依赖。
-W12 拿到云免费档 key 后，只需再写一个 Tracer 实现类（start/finish）并在
-configure_tracer() 里挂上，业务代码一行不用改——这也是 Protocol 的价值。
+W11 交付「接口 + 可观测行为」；W12 在 app/observability/langfuse_tracer.py
+实现了 Tracer.start/finish 到 Langfuse observation 的适配，业务代码一行未改
+——这正是 Protocol 的价值。默认仍是 noop，只有显式把 APP_TRACING_BACKEND
+设为 langfuse 且配好云凭据才上报；缺 key / 缺 SDK 明确报错，绝不静默降级。
 
 覆盖的 span：http.request（中间件根）→ rag.answer / rag.hybrid_recall /
 llm.chat / llm.stream_chat / agent.tool_loop / tool.<name>。
@@ -17,6 +18,7 @@ contextvars 而不是全局字典：async 下同一进程有并发请求，threa
 from __future__ import annotations
 
 import functools
+import logging
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Iterator
@@ -26,6 +28,8 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol, TypeVar, cast
 
 from app.core.config import settings
+
+logger = logging.getLogger("copilot.tracing")
 
 # 键名精确命中即丢弃：这些都是可能携带用户原文 / 密钥 / PII 的字段。
 _BLOCKED_EXACT = frozenset(
@@ -54,6 +58,13 @@ _BLOCKED_EXACT = frozenset(
 )
 # 这些子串出现在键名里也一律丢弃（如 llm_api_key、access_token、user_password）。
 _BLOCKED_SUBSTR = ("api_key", "apikey", "secret", "password", "authorization", "token")
+# W12 修正 W11 的脱敏误杀：token **计数**是统计指标，不是凭据。
+# 之前笼统按 "token" 子串拦截，llm.chat 里 set(prompt_tokens=...) 全被丢掉，
+# 结果 Langfuse 的 usage_details 永远是空、成本看板没有数据。
+# 只放行整数白名单键，字符串值仍走原有拦截，避免有人借白名单塞密钥。
+_METRIC_EXACT = frozenset(
+    {"prompt_tokens", "completion_tokens", "total_tokens"}
+)
 _MAX_STRING = 120
 
 # 从返回值里只挑这些标量做统计字段（dict 与 dataclass 都支持）。
@@ -153,6 +164,13 @@ def sanitize(attributes: dict[str, Any]) -> dict[str, Any]:
     safe: dict[str, Any] = {}
     for key, value in attributes.items():
         low = key.lower()
+        if (
+            low in _METRIC_EXACT
+            and isinstance(value, int)
+            and not isinstance(value, bool)
+        ):
+            safe[key] = value
+            continue
         if low in _BLOCKED_EXACT or any(word in low for word in _BLOCKED_SUBSTR):
             continue
         if value is None or isinstance(value, bool | int | float):
@@ -203,7 +221,7 @@ class SpanHandle:
 
 
 class Tracer(Protocol):
-    """可插拔后端契约：W12 接 Langfuse 云只需实现这两个方法。"""
+    """可插拔后端契约：noop / memory / LangfuseTracer 都实现这两个方法。"""
 
     def start(self, name: str, attributes: dict[str, Any] | None = None) -> SpanHandle:
         ...
@@ -271,8 +289,13 @@ class InMemoryTracer:
 _tracer: Tracer = NoopTracer()
 
 
-def configure_tracer(backend: str | None = None) -> Tracer:
-    """按配置切换后端。选了 langfuse 但本轮未实现时**明确报错**，不静默降级。"""
+def configure_tracer(
+    backend: str | None = None, *, client: Any | None = None
+) -> Tracer:
+    """按配置切换后端；`client` 仅供离线测试注入 Langfuse 假件。
+
+    选了 langfuse 但缺凭据 / 缺 SDK 时**明确报错**，不静默降级成 noop。
+    """
     global _tracer
     name = backend or settings.tracing_backend
     if name == "noop":
@@ -280,14 +303,29 @@ def configure_tracer(backend: str | None = None) -> Tracer:
     elif name == "memory":
         _tracer = InMemoryTracer()
     elif name == "langfuse":
-        raise RuntimeError(
-            "W11 只交付可插拔 tracing 接口；Langfuse 后端留 W12："
-            "安装 langfuse SDK 并实现 Tracer.start/finish 后，"
-            "在 configure_tracer 里注册，再配 APP_LANGFUSE_* 三个环境变量"
+        # 局部导入避免与 langfuse_tracer（它要复用 _new_span）形成模块级循环。
+        from app.observability.langfuse_tracer import (
+            LangfuseTracer,
+            build_langfuse_client,
+        )
+
+        _tracer = LangfuseTracer(
+            client if client is not None else build_langfuse_client()
         )
     else:
         raise ValueError(f"未知的 tracing 后端：{name}")
     return _tracer
+
+
+def shutdown_tracer() -> None:
+    """应用退出时冲刷有缓冲的后端（Langfuse）；noop / memory 无需处理。"""
+    close = getattr(_tracer, "close", None)
+    if not callable(close):
+        return
+    try:
+        close()
+    except Exception:
+        logger.warning("tracing 后端关闭失败（忽略）", exc_info=True)
 
 
 def get_tracer() -> Tracer:

@@ -1,5 +1,11 @@
-"""可观测性包：W11 只暴露可插拔 tracing 接口，不含外部平台依赖。"""
+"""可观测性包：W11 可插拔 tracing 接口 + W12 Langfuse 云后端。"""
 
+from app.observability.langfuse_tracer import (
+    LangfuseClient,
+    LangfuseTracer,
+    build_langfuse_client,
+    langfuse_trace_id,
+)
 from app.observability.tracing import (
     InMemoryTracer,
     NoopTracer,
@@ -15,25 +21,31 @@ from app.observability.tracing import (
     reset_tracer,
     sanitize,
     set_trace_context,
+    shutdown_tracer,
     span,
     traced,
 )
 
 __all__ = [
     "InMemoryTracer",
+    "LangfuseClient",
+    "LangfuseTracer",
     "NoopTracer",
     "Span",
     "SpanHandle",
     "TraceContext",
     "Tracer",
+    "build_langfuse_client",
     "configure_tracer",
     "current_span",
     "get_trace_context",
     "get_tracer",
+    "langfuse_trace_id",
     "reset_trace_context",
     "reset_tracer",
     "sanitize",
     "set_trace_context",
+    "shutdown_tracer",
     "span",
     "traced",
 ]

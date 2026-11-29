@@ -26,7 +26,7 @@ from app.core.config import settings
 from app.core.errors import AppError
 from app.db import engine
 from app.middleware.request_log import RequestLogMiddleware
-from app.observability import configure_tracer
+from app.observability import configure_tracer, shutdown_tracer
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -40,8 +40,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """
     # 启动：engine 是全局连接池，在此之前创建即可（首次连接惰性建立）
     logger.info("knowledge-copilot starting (env=%s)", settings.environment)
-    # 第 11 周：按配置装 tracing 后端。默认 noop；选了 langfuse 而 W12 还没接
-    # 实现时 configure_tracer 会明确抛错，绝不让「以为开了观测」变成静默降级。
+    # 第 11 周：按配置装 tracing 后端。默认 noop；langfuse 缺凭据 / 缺 SDK 时
+    # build_langfuse_client() 会明确抛错，绝不让「以为开了观测」变成静默降级。
     configure_tracer(settings.tracing_backend)
     logger.info("tracing backend ready: %s", settings.tracing_backend)
 
@@ -55,7 +55,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         logger.info("graph checkpointer ready: %s", ckpt)
         yield
     # 退出：先让 saver 关掉 sqlite 连接，再释放业务库连接池。
+    # 最后冲刷 Langfuse 缓冲区，否则进程退出时最后几条 trace 可能丢失。
     await engine.dispose()
+    shutdown_tracer()
     logger.info("knowledge-copilot shutting down")
 
 

@@ -75,13 +75,16 @@ class Settings(BaseSettings):
     pgvector_dimensions: int = 512
     pgvector_table: str = "document_chunks"
 
-    # 第 11 周：可插拔链路追踪。默认 noop（零存储、零上报、零外部依赖）；
-    # memory 供本地排查与测试断言 span 结构；langfuse 留 W12 接云免费档——
-    # 那时再装 SDK、实现 Tracer.start/finish，三个 key 只从环境变量读，绝不进 git。
+    # 第 11 周接口 / 第 12 周接云：noop（默认，零存储零上报）、memory（本地排查）、
+    # langfuse（云免费档，langfuse 5.x 走 OTel OTLP 上报）。切到 langfuse 而缺
+    # 凭据时启动直接报错，绝不静默降级；凭据只从环境变量读，不进 git / CI。
     tracing_backend: Literal["noop", "memory", "langfuse"] = "noop"
     langfuse_public_key: str = ""
     langfuse_secret_key: str = ""
+    # SDK 5.x 参数名是 base_url；EU 云默认，US 云换 https://us.cloud.langfuse.com
     langfuse_host: str = "https://cloud.langfuse.com"
+    # 生产可按流量降采样（0.0~1.0），由 SDK 层决定是否导出，业务埋点不变
+    langfuse_sample_rate: float = 1.0
     # 提示词版本号随每次 prompt 变更递增，trace 里带版本才能做「改 prompt 前后」对照
     prompt_version: str = "w11-v1"
 
