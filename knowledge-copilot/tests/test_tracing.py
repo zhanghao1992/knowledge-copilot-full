@@ -1,7 +1,8 @@
-"""第 11 周：可插拔 tracing 的离线测试（不接 Langfuse、不发真实请求、零费用）。
+"""第 11 周：可插拔 tracing 的离线测试（不发真实请求、零费用）。
 
 重点验证三件事：① span 父子层级与请求上下文；② 脱敏边界——原文/密钥绝不进
-可导出数据；③ 选了未实现的后端要「明确报错」而不是静默降级成 noop。
+可导出数据；③ 未配置好的后端要「明确报错」而不是静默降级成 noop。
+W12 的 Langfuse 云适配在 test_langfuse_tracer.py 里用假 client 单独覆盖。
 """
 
 import json
@@ -9,6 +10,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core.config import settings
 from app.observability import (
     InMemoryTracer,
     NoopTracer,
@@ -90,6 +92,27 @@ def test_sanitize_blocks_sensitive_and_coerces_types() -> None:
     assert safe["nested"] == "dict"
 
 
+def test_token_counts_survive_sanitize_but_credentials_do_not() -> None:
+    """W12 回归：usage 计数不能被 "token" 脱敏规则误杀，凭据仍要挡住。"""
+    safe = sanitize(
+        {
+            "prompt_tokens": 12,
+            "completion_tokens": 7,
+            "total_tokens": 19,
+            "access_token": "Bearer abc",
+            "llm_api_key": "sk-leak",
+            "completion_tokens_label": "含 token 子串的自由文本",
+        }
+    )
+    assert safe["prompt_tokens"] == 12
+    assert safe["completion_tokens"] == 7
+    assert safe["total_tokens"] == 19
+    assert "access_token" not in safe and "llm_api_key" not in safe
+    assert "completion_tokens_label" not in safe
+    # 字符串值冒充计数也不能借白名单放行
+    assert "prompt_tokens" not in sanitize({"prompt_tokens": "sk-fake"})
+
+
 def test_export_contains_no_prompt_or_key(trace_context) -> None:
     tracer = configure_tracer("memory")
     with span("llm.chat") as s:
@@ -113,9 +136,13 @@ def test_exception_marks_error_and_still_ends_span(trace_context) -> None:
     assert "内部细节" not in json.dumps(row, ensure_ascii=False)
 
 
-def test_langfuse_backend_fails_loudly_instead_of_silent_fallback() -> None:
-    with pytest.raises(RuntimeError, match="W12"):
+def test_langfuse_backend_requires_credentials(monkeypatch) -> None:
+    """W12：选了 langfuse 但没配 key，启动期明确报错且不污染现有后端。"""
+    monkeypatch.setattr(settings, "langfuse_public_key", "")
+    monkeypatch.setattr(settings, "langfuse_secret_key", "")
+    with pytest.raises(RuntimeError, match="缺少凭据"):
         configure_tracer("langfuse")
+    assert isinstance(get_tracer(), NoopTracer)
 
 
 def test_unknown_backend_is_rejected() -> None:
