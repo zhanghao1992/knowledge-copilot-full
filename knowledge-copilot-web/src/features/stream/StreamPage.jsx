@@ -11,16 +11,17 @@
  * 3. 工具时间线：tool 事件逐帧展示 running/done，按 (node, iteration, status) 去重
  *    —— LangGraph 从 checkpoint 恢复时会重放已跑过的节点，不去重就会重复显示；
  * 4. interrupt 卡片：暂停时保存 meta.thread_id，审批后**原样带回** resume（课程坑 9）；
- * 5. 安全渲染：模型输出一律用 {text} 文本节点渲染，React 默认转义 HTML。
- *    绝不用 dangerouslySetInnerHTML / rehype-raw —— 模型可能被提示注入污染，
- *    直接渲染原始 HTML 等于存储型 XSS（课程坑 7）。
- *
- * 本周按「零 UI 库」约定不引 react-markdown，Markdown 富文本渲染登记为 W10 后半轮。
+ * 5. 安全渲染：模型输出统一走 components/Markdown.jsx（react-markdown），
+ *    它走「Markdown → 语法树 → React 元素」，夹在 Markdown 里的原生 HTML 只会
+ *    原样显示成文本；绝不用 dangerouslySetInnerHTML / rehype-raw —— 模型可能被
+ *    提示注入污染，解析原始 HTML 等于存储型 XSS（课程坑 7）。用户自己发的消息
+ *    不做 Markdown 渲染，保持纯文本节点。
  */
 
 import { useRef, useState } from "react";
 import { ApiError } from "@/api/client";
 import { streamGraphChat, streamGraphResume } from "@/api/stream";
+import Markdown from "@/components/Markdown";
 
 const SAMPLE_QUESTIONS = [
   "234×567 等于几？",
@@ -288,10 +289,18 @@ export default function StreamPage() {
                     </>
                   )}
                 </div>
-                {/* 安全：文本节点渲染，React 自动转义 <img onerror=...> 之类的注入，
-                    绝不使用 dangerouslySetInnerHTML（课程坑 7）。 */}
+                {/* 安全：assistant 输出走 Markdown 组件（夹生 HTML 只显示为文本，
+                    课程坑 7）；用户消息是自己输入的纯文本，直接文本节点渲染即可。 */}
                 <div className="bubble-content">
-                  {m.text || (m.status === "streaming" ? "……" : "")}
+                  {m.role === "assistant" ? (
+                    m.text ? (
+                      <Markdown content={m.text} />
+                    ) : (
+                      m.status === "streaming" && "……"
+                    )
+                  ) : (
+                    m.text
+                  )}
                 </div>
                 {m.errorText && (
                   <div className="alert alert-error text-sm" style={{ marginTop: 8 }}>

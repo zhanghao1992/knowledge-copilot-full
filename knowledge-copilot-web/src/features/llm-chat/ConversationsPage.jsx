@@ -13,6 +13,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError } from "@/api/client";
 import * as chatApi from "@/api/chat";
 import { EmptyState, ErrorState, Loading } from "@/components/StateViews";
+import Markdown from "@/components/Markdown";
 
 export default function ConversationsPage() {
   // 左栏：会话列表。初值用 null（不是 []）区分「尚未加载」与「加载完但为空」，
@@ -155,7 +156,10 @@ export default function ConversationsPage() {
                 {messages.map((m) => (
                   <div key={m.id} className={`bubble bubble-${m.role}`}>
                     <div className="bubble-role">{m.role === "user" ? "我" : "助手"}</div>
-                    <div className="bubble-content">{m.content}</div>
+                    {/* assistant 历史消息走安全 Markdown；用户自己发的保持纯文本 */}
+                    <div className="bubble-content">
+                      {m.role === "assistant" ? <Markdown content={m.content} /> : m.content}
+                    </div>
                   </div>
                 ))}
                 {busy && (

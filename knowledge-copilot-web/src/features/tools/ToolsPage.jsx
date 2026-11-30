@@ -17,6 +17,7 @@
 import { useState } from "react";
 import { ApiError } from "@/api/client";
 import * as toolsApi from "@/api/tools";
+import Markdown from "@/components/Markdown";
 
 const SAMPLE_QUESTIONS = [
   "234×567 等于几？",
@@ -139,7 +140,10 @@ export default function ToolsPage() {
                 </span>
               )}
             </div>
-            <div className="chat-answer-body">{result.answer}</div>
+            {/* 模型输出走安全 Markdown：原生 HTML 只显示为文本，课程坑 7 */}
+            <div className="chat-answer-body">
+              <Markdown content={result.answer} />
+            </div>
 
             <div style={{ marginTop: 16 }}>
               <div className="field-label" style={{ marginBottom: 8 }}>

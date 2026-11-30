@@ -1,7 +1,7 @@
 name: CI
 
 # 第 11 周「eval 进 CI」。设计原则：
-# - PR 只跑确定性检查（ruff / pytest / check:sse / build），几分钟内给反馈，
+# - PR 只跑确定性检查（ruff / pytest / check:sse / check:markdown / build），几分钟内给反馈，
 #   不依赖外部网络下载模型，HF 抖动不能阻塞合并；
 # - 真实 bge-small 的检索层 eval 放在 push main / 每日夜间 / 手动触发，
 #   带 HuggingFace 缓存 + 基线门禁（掉分超容差即 fail）；
@@ -45,7 +45,7 @@ jobs:
       - run: uv run pytest -q
 
   frontend:
-    name: 前端 SSE 分帧回归 + 构建
+    name: 前端 SSE/Markdown 回归 + 构建
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -60,6 +60,8 @@ jobs:
           cache-dependency-path: knowledge-copilot-web/package-lock.json
       - run: npm ci
       - run: npm run check:sse
+      # Markdown 安全回归：固化「模型输出里的原生 HTML / javascript: 链接不可执行」
+      - run: npm run check:markdown
       - run: npm run build
 
   retrieval-eval:

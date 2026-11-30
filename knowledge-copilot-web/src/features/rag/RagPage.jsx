@@ -13,6 +13,7 @@
 import { useState } from "react";
 import { ApiError } from "@/api/client";
 import * as ragApi from "@/api/rag";
+import Markdown from "@/components/Markdown";
 
 const SAMPLE_QUESTIONS = [
   "公司年假有几天？没休完怎么办？",
@@ -105,7 +106,10 @@ export default function RagPage() {
                 命中 {result.hit_count} 个片段
               </span>
             </div>
-            <div className="chat-answer-body">{result.answer}</div>
+            {/* 模型输出走安全 Markdown：原生 HTML 只显示为文本，课程坑 7 */}
+            <div className="chat-answer-body">
+              <Markdown content={result.answer} />
+            </div>
 
             {result.sources.length > 0 && (
               <div style={{ marginTop: 16 }}>

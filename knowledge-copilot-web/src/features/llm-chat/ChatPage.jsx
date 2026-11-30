@@ -12,6 +12,7 @@
 import { useState } from "react";
 import { ApiError } from "@/api/client";
 import * as chatApi from "@/api/chat";
+import Markdown from "@/components/Markdown";
 
 const PRESETS = [
   { label: "0 稳定", value: 0, hint: "抽取/分类" },
@@ -105,7 +106,10 @@ export default function ChatPage() {
 
         {result && (
           <div className="chat-answer">
-            <div className="chat-answer-body">{result.answer}</div>
+            {/* 模型输出走安全 Markdown：原生 HTML 只显示为文本，课程坑 7 */}
+            <div className="chat-answer-body">
+              <Markdown content={result.answer} />
+            </div>
             <div className="chat-meta">
               <span className="badge badge-user">model: {result.model}</span>
               {/* finish_reason：stop=模型自然说完；length=撞到 max_tokens 被截断（回答可能不完整） */}

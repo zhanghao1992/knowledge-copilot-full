@@ -18,6 +18,7 @@
 import { useState } from "react";
 import { ApiError } from "@/api/client";
 import * as graphApi from "@/api/graph";
+import Markdown from "@/components/Markdown";
 
 const SAMPLE_QUESTIONS = [
   "234×567 等于几？",
@@ -195,7 +196,10 @@ export default function GraphPage() {
               <span className="muted text-sm">agent 节点 {result.iterations} 轮</span>
               {result.error && <span className="badge badge-danger">{result.error}</span>}
             </div>
-            <div className="chat-answer-body">{result.answer}</div>
+            {/* 模型输出走安全 Markdown：原生 HTML 只显示为文本，课程坑 7 */}
+            <div className="chat-answer-body">
+              <Markdown content={result.answer} />
+            </div>
 
             {result.interrupt && (
               <div className="card" style={{ padding: 16, marginTop: 14 }}>

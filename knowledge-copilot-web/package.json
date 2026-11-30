@@ -8,11 +8,13 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "check:sse": "node scripts/check-sse-protocol.mjs"
+    "check:sse": "node scripts/check-sse-protocol.mjs",
+    "check:markdown": "node scripts/check-markdown-safety.mjs"
   },
   "dependencies": {
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "react-markdown": "^10.1.0",
     "react-router-dom": "^6.30.0"
   },
   "devDependencies": {

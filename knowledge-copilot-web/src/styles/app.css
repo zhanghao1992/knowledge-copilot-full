@@ -775,3 +775,110 @@
 .doc-progress.is-danger .doc-progress-bar {
   background: var(--color-danger);
 }
+
+/*
+ * Markdown 模型输出排版（components/Markdown.jsx 专用）。
+ * 只用设计令牌，不引排版 UI 库。父容器 .bubble-content / .chat-answer-body
+ * 为纯文本保留换行设了 white-space: pre-wrap，Markdown 的段落折叠依赖
+ * normal，所以这里必须显式覆盖；代码块内部仍靠 <pre> 自身保留换行。
+ */
+.md-body {
+  white-space: normal;
+  font-size: inherit;
+  line-height: 1.7;
+  word-break: break-word;
+}
+.md-body > :first-child {
+  margin-top: 0;
+}
+.md-body > :last-child {
+  margin-bottom: 0;
+}
+.md-body p {
+  margin: 0.5em 0;
+}
+.md-body h1,
+.md-body h2,
+.md-body h3,
+.md-body h4 {
+  margin: 0.9em 0 0.4em;
+  line-height: 1.35;
+}
+.md-body h1 { font-size: 1.3em; }
+.md-body h2 { font-size: 1.2em; }
+.md-body h3 { font-size: 1.08em; }
+.md-body h4 { font-size: 1em; }
+.md-body ul,
+.md-body ol {
+  margin: 0.5em 0;
+  padding-inline-start: 1.6em;
+}
+.md-body li {
+  margin: 0.2em 0;
+}
+.md-body li > ul,
+.md-body li > ol {
+  margin: 0.2em 0;
+}
+.md-body a {
+  color: var(--color-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.md-body a:hover {
+  color: var(--color-primary-hover);
+}
+/* 行内代码：等宽 + 浅底胶囊；深浅容器下都不用纯蓝底 */
+.md-body :not(pre) > code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.88em;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: 0.1em 0.4em;
+}
+/* 代码块：外层 pre 负责滚动与底色，里层 code 不再加边框，避免双重盒子 */
+.md-body pre {
+  margin: 0.6em 0;
+  padding: 12px 14px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  overflow-x: auto;
+  line-height: 1.55;
+}
+.md-body pre code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  background: none;
+  border: 0;
+  padding: 0;
+  white-space: pre;
+}
+.md-body blockquote {
+  margin: 0.6em 0;
+  padding: 0.2em 0 0.2em 12px;
+  border-inline-start: 3px solid var(--color-border-strong);
+  color: var(--color-text-secondary);
+}
+.md-body table {
+  border-collapse: collapse;
+  margin: 0.6em 0;
+  font-size: 0.95em;
+  display: block;
+  overflow-x: auto;
+}
+.md-body th,
+.md-body td {
+  border: 1px solid var(--color-border);
+  padding: 6px 10px;
+  text-align: start;
+}
+.md-body th {
+  background: var(--color-surface-muted);
+}
+.md-body hr {
+  border: 0;
+  border-top: 1px solid var(--color-border);
+  margin: 0.9em 0;
+}

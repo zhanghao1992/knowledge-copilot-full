@@ -43,8 +43,9 @@
 - `src/api/sseProtocol.js` 纯解析（按 `\n\n` 分帧、保留半包），`sse.js` 负责
   `fetch + ReadableStream` IO，`stream.js` 是业务接口层；分层对应后端
   `sse.py`（帧格式）/ `routes/stream.py`（HTTP）。
-- 安全渲染：模型输出只用文本节点，React 默认转义 HTML；不用
-  `dangerouslySetInnerHTML` / `rehype-raw`（课程坑 7）。
+- 安全渲染：模型输出统一走 `components/Markdown.jsx`（react-markdown v10），
+  Markdown 里夹带的原生 HTML 只会原样显示成文本；不用
+  `dangerouslySetInnerHTML` / `rehype-raw`（课程坑 7）。用户消息仍纯文本渲染。
 - `scripts/check-sse-protocol.mjs`（`npm run check:sse`）把 11 种切块大小的
   半包回归固化下来，改分帧逻辑一键复验。
 
@@ -81,13 +82,15 @@
 - 事件协议严格对齐后端 `app/services/sse.py`：`meta / token / sources / tool / interrupt / error / done`。
 - 消息状态机：`idle / streaming / done / error / aborted / waiting`；
   `AbortController` 中断，中断信号同时让后端取消上游 LLM 调用（`request.is_disconnected()`）。
-- 模型输出默认**不执行原始 HTML**（React 文本节点自动转义，防 XSS）；
-  react-markdown 富文本渲染按「零 UI 库」约定登记为选做。
+- 模型输出默认**不执行原始 HTML**（防 XSS）：富文本统一走
+  `components/Markdown.jsx`（react-markdown v10，W10 选做已补齐），
+  它把夹生 HTML 转成纯文本节点、默认剥离 `javascript:` 链接；不挂 rehype-raw。
+  `npm run check:markdown` 把这些安全断言固化为回归。
 - 危险操作确认卡片在 W9 的 `features/graph/` 落地，W10 已改成 `event: interrupt`
   帧驱动、复用原 thread_id 的 `/graph/resume/stream` 同对话恢复。
 - 后半轮已落地（在 `src/pages/documents/`，不另建 feature）：拖拽上传 + XHR 上传进度、
   `processing/ready/failed` 三态轮询、失败重建索引；后端 BackgroundTasks 真异步索引。
-  还没做：多会话草稿保留、长对话上翻不强制吸底、Markdown 富文本渲染。
+  还没做：多会话草稿保留、长对话上翻不强制吸底。
 
 ## 同步步骤速查（每周做后端时）
 

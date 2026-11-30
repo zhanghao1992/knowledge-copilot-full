@@ -8,11 +8,16 @@ W8 工具 Agent、W9 图编排，加上本周的流式问答页：手写 `fetch 
 后半轮又补上文档拖拽上传、XHR 上传进度、`processing/ready/failed` 三态轮询与失败重建索引）。
 
 > 本周课程见 `../学习文档/week10-streaming-react.md`，实现细节与真机记录见
-> 后端 `WEEK10-NOTES.md`。仅剩 Markdown 富文本渲染（选做）与真实 LLM 流式冒烟。
+> 后端 `WEEK10-NOTES.md`。W10 两个尾巴均已清（2026-11-30）：
+> 「Markdown 富文本渲染」补齐——所有模型输出统一走
+> `src/components/Markdown.jsx`（react-markdown v10，默认安全：夹生 HTML
+> 只显示为文本、不挂 rehype-raw），并加了 `npm run check:markdown`
+> 安全回归门禁；「真实 LLM 流式冒烟」也用 DeepSeek 真 key 三层验证通过
+> （记录见后端 `WEEK10-NOTES.md` 第十节，含一次抓修 confirm 节点缺帧 bug）。
 >
 > W11 后端已交付 pgvector 骨架、eval 进 CI 与可插拔 tracing（细节见后端
-> `README.md` / `WEEK11-NOTES.md`）；**本轮无前端代码改动**，但 CI 已把
-> `npm run check:sse` 与 `npm run build` 纳入每次 PR 的必过门禁。
+> `README.md` / `WEEK11-NOTES.md`）；CI 把 `npm run check:sse` /
+> `npm run check:markdown` 与 `npm run build` 纳入每次 PR 的必过门禁。
 
 ## 技术栈
 
@@ -23,6 +28,10 @@ W8 工具 Agent、W9 图编排，加上本周的流式问答页：手写 `fetch 
 - **零 UI 框架 / 零 HTTP 库 / 零 SSE 库**：手写 fetch 客户端 + CSS 变量设计令牌，
   W10 又手写了 `sseProtocol.js`（纯分帧）+ `sse.js`（fetch + ReadableStream IO），
   不用 EventSource（只支持 GET、不能带 Authorization 头），每一层都能读懂。
+- **唯一的渲染依赖：react-markdown v10**（W10 选做补齐）。它是 Markdown 语法解析器
+  而非 UI 组件库，且默认安全（Markdown 里的原生 HTML 转纯文本、`javascript:` 链接
+  被默认 urlTransform 剥离）；**故意不装 rehype-raw**。所有 LLM 输出只从
+  `components/Markdown.jsx` 这一个出口渲染。
 
 ## 快速开始
 
@@ -157,6 +166,7 @@ src/
 ```bash
 npm run build         # 生产构建到 dist/（无 TS 编译步骤，vite 直接打包 JSX）
 npm run check:sse     # SSE 分帧回归：13 组（半包/粘包/CRLF/心跳/坏帧）
+npm run check:markdown # Markdown 安全回归：8 项（夹生 HTML/伪协议/流式半成品）
 npm run preview       # 本地预览构建产物
 ```
 
