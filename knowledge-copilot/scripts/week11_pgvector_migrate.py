@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from app.core.config import settings
-from app.services.pgvector_store import PgVectorStore, SqlExecutor, build_pgvector_store
+from app.services.pgvector_store import PgVectorStore, SqlExecutor
 
 COLLECTION = "doc_chunks"
 
@@ -138,15 +138,21 @@ def main() -> int:
         print("dry-run 完成：未连接 PostgreSQL，也未写入任何数据。")
         return 0
 
-    # W11 刻意不接真库：走一遍真实构造路径，让缺执行器这件事显式暴露，
-    # 而不是静默假装迁移成功（课程 §3.5「静默降级」坑）。
+    # W12：默认执行器（psycopg3）按 APP_DATABASE_URL 连装了 pgvector 的真库。
+    # 连不上 / 没建表会在这里直接抛出，绝不静默假装迁移成功（课程 §3.5「静默降级」坑）。
+    # 幂等：upsert_document 先按 doc_id 删除再插入，重复跑只是重灌。
     try:
-        build_pgvector_store()
-    except RuntimeError as exc:
-        print(f"--apply 暂不可用：{exc}")
+        from app.services.pg_executor import PsycopgSqlExecutor
+
+        # 显式构造真实执行器交给 apply_migration（它内部再包 PgVectorStore），
+        # 不经过 build_pgvector_store 的二次包装，也不访问对象私有属性。
+        executor = PsycopgSqlExecutor()
+        written = apply_migration(groups, executor)
+    except Exception as exc:  # noqa: BLE001 搬迁脚本：把任何驱动/SQL 错误转成 exit 2
+        print(f"--apply 失败：{type(exc).__name__}: {exc}")
         return 2
-    print("请先注入 SqlExecutor 再调用 apply_migration()（W12 接入步骤见文件头）")
-    return 2
+    print(f"迁移完成：{len(groups)} 篇文档 / {written} 个子块已写入 pgvector。")
+    return 0
 
 
 if __name__ == "__main__":

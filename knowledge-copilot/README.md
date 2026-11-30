@@ -5,12 +5,13 @@ AI 全栈 12 周学习的主线项目：一个「喂文档就能问答」的 RAG
 配套前端见 [`../knowledge-copilot-web/README.md`](../knowledge-copilot-web/README.md)。
 
 当前进度：**第 12 周 · Langfuse 云观测已接入；W11 观测 / eval 进 CI / 向量库骨架已落地**。
-W10 的 SSE 全栈联调与异步文档上传已全部完成（细节见「第 10 周 · SSE 流式图问答」
-与 [`WEEK10-NOTES`](WEEK10-NOTES.md)），仅剩真实 LLM 流式冒烟（需 key 且本人在场）。
+W10 的 SSE 全栈联调、异步文档上传与真实 LLM 流式冒烟均已完成
+（2026-11-30 DeepSeek 真 key 三层验证；冒烟还抓出 resume 后气泡空白的
+confirm 节点缺帧 bug 并修复，细节见 [`WEEK10-NOTES`](WEEK10-NOTES.md) 第十节）。
 
 W11 按三次拍板推进，决策与踩坑见 [`WEEK11-NOTES`](WEEK11-NOTES.md)：
-1. **pgvector** 只交付「开关 + 新实现 + DDL / 搬迁脚本 + 离线单测」，真实
-   PostgreSQL 的召回 A/B 回归留 W12 容器化（详见「第 11 周 · pgvector 骨架」）；
+1. **pgvector** W11 只交付「开关 + 新实现 + DDL / 搬迁脚本 + 离线单测」，
+   W12 已完成真库四步与召回 A/B（Recall@4/MRR 持平，见 WEEK12-NOTES 第六节）；
 2. **eval 进 CI**：PR 只跑确定性四项，真实 embedding 的检索 eval 放
    `push main` / 每日夜间 / 手动触发，掉分或噪声召回即 fail，全程零 LLM 费用；
 3. **Langfuse** W11 先做可插拔 tracing 接口（noop / memory），W12 已补
@@ -30,11 +31,14 @@ W7 及以前的检索管线见「RAG 检索管线」，W8 工具循环见「工�
 
 - Python 3.12 + uv（`.python-version` 已 pin）
 - FastAPI + Uvicorn；Pydantic v2 / pydantic-settings（HTTP 入参与 LLM 出参都校验）
-- SQLAlchemy 2（async ORM）+ Alembic（迁移）+ asyncpg（Postgres）/ aiosqlite（测试）
+- SQLAlchemy 2（async ORM）+ Alembic（迁移）+ asyncpg（应用 async 通道）
+  / psycopg3（W12 pgvector 同步执行器，连接池）/ aiosqlite（测试）
 - `pwdlib[argon2]`（Argon2 慢哈希）+ PyJWT（登录与鉴权）
 - `openai`（AsyncOpenAI，OpenAI 兼容协议指向 DeepSeek）+ tiktoken（本地 token 估算）
 - **Embedding**：sentence-transformers + 本地 `BAAI/bge-small-zh-v1.5`（512 维，走 hf-mirror）
-- **向量库**：Chroma（持久化 `./chroma_db`），**关键词索引**：rank-bm25 + jieba（`./data/bm25_corpus.json`）
+- **向量库**：Chroma（持久化 `./chroma_db`，默认）或 **pgvector**（W12 已接真库，
+  `APP_VECTOR_BACKEND=pgvector` 切换，HNSW 余弦索引，A/B 与精确基线持平）；
+  **关键词索引**：rank-bm25 + jieba（`./data/bm25_corpus.json`，不随后端切换）
 - **重排**：`BAAI/bge-reranker-v2-m3`（cross-encoder，惰性加载，默认关）
 - **文档解析**：pymupdf（PDF）/ python-docx（docx），为 W10 文件上传铺路
 - Postgres 18（本地 Docker Compose）；测试用临时文件 SQLite
@@ -69,7 +73,8 @@ app/
     chat_service.py       #   W5：多轮会话编排
     embedding.py          #   W6：本地 bge，同步 CPU 推理用 to_thread 不堵事件循环
     vector_store.py       #   W6：Chroma 持久化 + 内存实现（测试用）；W11 加后端开关
-    pgvector_store.py     #   W11：pgvector 实现（SQL 执行器可注入，真库留 W12）
+    pg_executor.py        #   W12：pgvector 真库同步执行器（psycopg3 + 连接池）
+    pgvector_store.py     #   W11 pgvector 实现 / W12 接真执行器（:name SQL 零改动）
     chunking.py           #   W6/W7：字符滑窗 → 结构化父子块（#/## 标题切节）
     ingest_service.py     #   W6/W7：切块 → embedding → 两套索引；W10 加后台任务状态机
     keyword_index.py      #   W7：BM25Okapi + jieba、按 owner 文档数自适应下限
@@ -94,7 +99,8 @@ app/
   observability/langfuse_tracer.py # W12：Langfuse 云后端（OTLP 上报 + 脱敏）
   middleware/request_log.py # W11：trace 根 + X-Request-Id 统一
 alembic/versions/         # 4 个迁移：建表 / conversations+messages / status / 异步进度
-scripts/week11_pgvector_* # W11：pgvector DDL + Chroma 搬迁脚本（仅 PG 执行，W12 才跑）
+scripts/week11_pgvector_* # pgvector DDL（仅 PG 执行）+ Chroma 搬迁脚本（--apply 已在 W12 跑通）
+scripts/week12_pgvector_ab.py # W12：真库 vs 内存精确基线 Recall@4/MRR A/B（跑完即 DROP 临时表）
 scripts/ci-local.sh       # W11：本地一键复现 CI（含检索 eval 门禁）
 scripts/week12_langfuse_smoke.py # W12：Langfuse 本地 OTLP / 真云链路冒烟
 scripts/                  # 实验与评估脚本（见下）
@@ -461,13 +467,19 @@ checkpoint 落 `./.checkpoints/graph.db`（已 gitignore）；W8 的 `LLMClient`
 开关语义：切到 `pgvector` 但尚未接真库执行器时**明确报错**，绝不静默回退 Chroma
 （静默回退会让 W12 误以为迁移已生效，课程 §3.5「静默降级」坑）。
 
-**W12 接真库还差四步**：① compose 换 `pgvector/pgvector:pg18`；② 执行 schema.sql；
-③ 实现 `SqlExecutor`（psycopg 同步驱动 + `to_thread` 避免堵事件循环，或把
-`VectorStore` Protocol 整体升级成 async）；④ 跑 `--apply` 搬迁，再用 W7 eval 集做
-Chroma vs pgvector 的 Recall@4 / MRR A/B 回归。全局 HNSW 索引叠加 `WHERE owner_id`
-过滤可能漏召回，备选按 owner 分区或迭代扫描，**用 eval 数字决定，别拍脑袋**。
+**W12 四步已全部完成**（2026-11-30，细节见 [`WEEK12-NOTES`](WEEK12-NOTES.md) 第六节）：
+① compose 换 `pgvector/pgvector:pg18`（拉不动时 compose 注释里有基于本地
+postgres:18 + apt 的兜底构建法）；② 执行 schema.sql（不进 Alembic 链）；
+③ `app/services/pg_executor.py` 用 SQLAlchemy 同步引擎 + psycopg3 实现
+`SqlExecutor`（连接池/pre_ping，:name SQL 零改动；`to_thread` 全链路化仍记为债）；
+④ `--apply` 搬迁 Chroma 5 篇/12 块并跑 `scripts/week12_pgvector_ab.py`：
+真库与内存精确基线 Recall@4/MRR 均 1.0 持平、逐题 top4 一致、距离差 <2e-7。
 
-本组**没做**：动 compose / 连真库 / 召回 A/B 回归（一律留 W12）。
+**仍需规模化验证的点**：全局 HNSW 索引叠加 `WHERE owner_id` 过滤在小库零漏召回，
+但「先按索引取候选、再按 owner 过滤」在万级文档/多租户下可能漏召回；
+届时重跑同一个 A/B 脚本拿数字，再决定按 owner 分区还是开 hnsw 迭代扫描——
+**用 eval 数字决定，别拍脑袋**。切换：`APP_VECTOR_BACKEND=pgvector`
+（前置三步见 `.env.example`），默认仍是 chroma。
 
 ## 第 11 周 · eval 进 CI（已交付）
 
@@ -559,10 +571,10 @@ pgvector 真库 A/B 仍随 W12。
 | ~~ingest 同步执行、大文档一直 processing~~ | ~~W10 后半~~ | ✅ 已改 BackgroundTasks 真异步闭环；W12 换 ARQ 做可重试队列 |
 | ~~文档上传 + 状态轮询 UI~~ | ~~W10 后半~~ | ✅ 拖拽上传 + 进度 + 三态轮询已落地 |
 | ~~流式失败悬挂消息落库、消费 `include_usage`~~ | ~~W10 后半~~ | ✅ 断连/失败清悬挂 user 消息；真实 usage 落库 |
-| 真实 LLM 流式冒烟 | W10 收尾 | 需 key 且本人在场；本轮全离线假件，零费用 |
-| react-markdown / 代码块高亮、多会话草稿 | W11 选做 | 零 UI 库约定下先做安全文本渲染 |
+| ~~真实 LLM 流式冒烟~~ | ~~W10 收尾~~ | ✅ 2026-11-30 DeepSeek 真 key 三层验证；抓修 confirm 节点 resume 缺 token 帧 |
+| ~~react-markdown 富文本~~ | ~~W10 选做~~ | ✅ 前端 `components/Markdown.jsx` + `check:markdown` 安全回归；代码块高亮、多会话草稿仍选做 |
 | ~~Chroma → pgvector 骨架（开关 + 实现 + DDL/搬迁脚本）~~ | ~~W11~~ | ✅ 已落地，11 个离线单测；真库 A/B 回归留 W12 |
-| pgvector 真库接入 + W7 eval 召回 A/B 回归 | W12 | 换镜像 → 执行 schema.sql → 注入 `SqlExecutor` → `--apply` → 比 Recall@4/MRR |
+| ~~pgvector 真库接入 + W7 eval 召回 A/B 回归~~ | ~~W12~~ | ✅ 四步完成（2026-11-30）：pg18 镜像 + schema + psycopg3 执行器 + `--apply`；A/B Recall@4/MRR 1.0 持平，脚本 `week12_pgvector_ab.py` 可复现 |
 | ~~eval 进 CI~~ | ~~W11~~ | ✅ workflow + 基线门禁；PR 跑确定性四项，合入 main / 每夜跑真实 embedding eval |
 | ~~Langfuse 可插拔 tracing 接口~~ | ~~W11~~ | ✅ noop + memory 双后端，全链路埋点与脱敏；W12 已补第三个云后端 |
 | ~~Langfuse 云免费档接入~~ | ~~W12~~ | ✅ `LangfuseTracer` + OTLP 上报 + 本地端到端冒烟；真云冒烟待 key |

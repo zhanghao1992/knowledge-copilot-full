@@ -438,6 +438,11 @@ def build_graph(deps: GraphDeps, checkpointer: Any, *, max_rounds: int = 6) -> A
         else:
             text = "已取消删除。"
         out.append(AIMessage(content=text))
+        # 流式恢复（W10 真实 LLM 冒烟补的坑）：confirm 节点不走 agent，不会触发
+        # 流式 LLM 回调里的 token 广播；不补这一帧，前端 resume 后新气泡永远空白，
+        # 审批结论只藏在工具时间线 detail 里。整句作为一帧 token 发出即可
+        # （审批结论很短，没有逐字打字的必要）；非流式 ainvoke 下 _emit 是 no-op。
+        _emit({"kind": "token", "delta": text})
         return {
             "messages": out,
             "steps": [_step(state["iterations"], "confirm", text)],

@@ -83,7 +83,62 @@ uv run python -m scripts.week12_langfuse_smoke --auth-check
 
 ## 五、剩余
 
-- W12：pgvector 真库四步 + W7 eval A/B（未动）；
+- ~~W12：pgvector 真库四步 + W7 eval A/B~~ ✅ 2026-11-30 完成，见第六节；
 - W12 后半：`llm_usage` 表 / `/usage/summary` / 成本看板；
 - W11 后半：韧性、OWASP 自查与注入对抗、prompt 版本化；
-- W10 遗留：真实 LLM 流式冒烟（需 key 且本人在场）。
+- ~~W10 遗留：真实 LLM 流式冒烟~~ ✅ 2026-11-30 已完成（DeepSeek 真 key，
+  顺带修掉 resume 后气泡空白的 confirm 节点缺帧 bug，详见 WEEK10-NOTES 第十节）。
+
+## 六、pgvector 真库四步 + 召回 A/B（2026-11-30）
+
+W11 拍板留到本周的最后一步，按 README 债务表四步执行：
+
+1. **换镜像**：`compose.yml` 改 `pgvector/pgvector:pg18`（同大版本，
+   kc_pgdata 卷直接沿用，旧数据无损：起来后 users 等表都在）。
+   踩坑：Docker Hub 与配置的四个国内 mirror 全部拉不动（EOF / 证书错误 /
+   30 分钟无进展）。最终兜底：本地已缓存 `postgres:18`，写三行 Dockerfile
+   `apt-get install postgresql-18-pgvector`（PGDG 源已在基础镜像里，包只有
+   几 MB）build 成同名 tag。兜底构建法已写进 compose.yml 注释。
+2. **执行 DDL**：`psql < scripts/week11_pgvector_schema.sql`，扩展 +
+   document_chunks 表 + owner btree + embedding HNSW(cosine) 建成。
+   DDL 不进 Alembic（测试库是 SQLite，不认识 vector 类型，进迁移链会弄坏
+   全部离线测试），这条边界维持不变。
+3. **接真实执行器**：新增 `app/services/pg_executor.py`——
+   SQLAlchemy 同步引擎（`postgresql+psycopg://`，psycopg3 binary，连接池 +
+   pre_ping）实现 W11 的 `SqlExecutor` Protocol。:name 占位符与 executemany
+   全部原生兼容，PgVectorStore 里被 11 个离线测试钉住的 SQL 一行没改。
+   同步阻塞事件循环的权衡与「全链路 to_thread 化」的后续优化写在该文件头。
+   `build_pgvector_store()` 从「W12 报错」改为默认接真实执行器（仍不静默
+   回退 chroma），两个相关离线测试同步改成注入假执行器。
+4. **搬迁 + A/B**：
+   - `week11_pgvector_migrate --apply`：Chroma 5 篇 / 12 块（3 个 owner）
+     灌入真库，vector_dims 全 512；重跑幂等（先删后插，行数不翻倍）。
+   - 新增 `scripts/week12_pgvector_ab.py`：同一批语料/向量灌内存精确基线
+     与真库 A/B 专用表 document_chunks_ab，按线上同口径（top20 → 相关性
+     门槛）对黄金问答 12 道独立可答题跑 Recall@4/MRR，并逐题比 top4 有序
+     集合与余弦距离；另验属主隔离与维度守卫。结果：
+
+     ```
+     内存精确基线 : {'n': 12, 'recall@4': 1.0, 'mrr': 1.0}
+     pgvector 真库: {'n': 12, 'recall@4': 1.0, 'mrr': 1.0}
+     逐题 top4 集合：全部一致；最大余弦距离差 1.70e-07（纯浮点误差）
+     ✅ A/B 通过
+     ```
+
+   应用工厂链路另做了开关冒烟：`APP_VECTOR_BACKEND=pgvector` 下
+   `get_vector_store()` 返回 PgVectorStore，「办公电脑配置」top1 正确命中
+   办公设备小节（0.3077），section_path 正确还原 list，owner=999 零命中。
+
+**对 W11 遗留疑问的回答**：全局 HNSW + `WHERE owner_id` 在本语料
+（11 块/单 owner）零漏召回——但这只证明「小库下 ANN 等价精确」，没有、
+也不可能在这个数据量暴露「先按索引取候选再按 owner 过滤」的规模化漏召回。
+等真实文档量上万再按 schema.sql 注释的备选（分区索引 / hnsw 迭代扫描）
+重跑同一脚本拿数字，A/B 脚本默认用临时表跑完即 DROP，随时可复现。
+
+验证：ruff 干净，pytest **251 全绿**（离线，零 LLM 费用）；A/B 只跑本地
+bge 向量，hf-mirror 429 只影响版本校验、不影响本地缓存加载
+（HF_HUB_OFFLINE=1 可彻底关掉联网校验）。
+
+**当前默认后端仍是 chroma**：切 pgvector 需显式
+`APP_VECTOR_BACKEND=pgvector`（.env.example 已补三步前置说明），BM25
+关键词索引不随后端切换（JSON 语料侧），hybrid 检索在 pgvector 下同样可用。

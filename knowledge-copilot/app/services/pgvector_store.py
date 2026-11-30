@@ -1,9 +1,9 @@
-"""第 11 周：pgvector 版向量库（**骨架**，不连真实 PostgreSQL）。
+"""pgvector 版向量库（W11 骨架，W12 已接真实 PostgreSQL）。
 
-为什么要先做骨架：W12 才换 `pgvector/pgvector:pg18` 镜像、才有真库可做召回 A/B
-回归。W11 把「可切换、可离线验证」的部分先落地，这样 W12 只差接一个执行器 +
-跑 eval，不必在部署周同时改检索链路。范围按用户拍板：
-**配置开关 + 新实现 + DDL/搬迁脚本 + 离线单测；真实 PG 验证留 W12。**
+W11 先落地「可切换、可离线验证」的部分（配置开关 + 实现 + DDL/搬迁脚本 +
+离线单测）；W12 换 `pgvector/pgvector:pg18` 镜像、接上真实执行器
+（`app/services/pg_executor.py`，psycopg3）并跑完召回 A/B 回归
+（见 WEEK12-NOTES 与 scripts/week12_pgvector_ab.py）。
 
 分层与 Chroma 版完全对称，都满足 `vector_store.VectorStore` Protocol：
 `rag_service.py` / `ingest_service.py` 一行都不用改，`get_vector_store()` 按开关挑实现。
@@ -203,18 +203,18 @@ class PgVectorStore:
 def build_pgvector_store(executor: SqlExecutor | None = None) -> PgVectorStore:
     """按 settings 构造 pgvector 实现。
 
-    W11 阶段没有真实同步 PG 执行器，所以不传 executor 时**明确报错**，而不是
-    静默退化成 Chroma：后者会让 W12 误以为迁移已经生效。真库执行器在 W12
-    容器化时接入（DDL 见 scripts/week11_pgvector_schema.sql）。
+    W12 起不传 executor 时默认接真实同步执行器（psycopg3 + 连接池，
+    见 app/services/pg_executor.py）；测试可注入假执行器。
+    仍然**绝不静默退回 Chroma**——切换是配置显式声明，连不上就让错误冒出来，
+    否则「静默降级」会让人误以为向量已经写进 pgvector（课程 §3.5）。
     """
     from app.core.config import settings
 
     if executor is None:
-        raise RuntimeError(
-            "APP_VECTOR_BACKEND=pgvector 需要真实 PostgreSQL 执行器；"
-            "W11 仅交付骨架，W12 换 pgvector 镜像后接入 "
-            "(见 scripts/week11_pgvector_schema.sql 与 README 债务表)"
-        )
+        # 延迟 import：只用 chroma 后端时不需要 psycopg / 同步引擎初始化
+        from app.services.pg_executor import PsycopgSqlExecutor
+
+        executor = PsycopgSqlExecutor()
     return PgVectorStore(
         executor,
         table=settings.pgvector_table,

@@ -2,10 +2,18 @@
 # 启动：docker compose up -d db
 # 停止并删除数据：docker compose down -v
 # 宿主机端口 5432 直接映射到容器内 5432
+#
+# 第 12 周：镜像从 postgres:18 换成 pgvector 官方 pg18 镜像（同大版本，
+# 数据目录兼容，kc_pgdata 具名卷里的旧数据直接沿用），只是多装了 vector 扩展；
+# 建表 DDL 见 scripts/week11_pgvector_schema.sql（不进 Alembic 链）。
+# 拉不动 Docker Hub 时的本地兜底（基于已缓存的 postgres:18 装 apt 扩展包）：
+#   printf 'FROM docker.1ms.run/library/postgres:18\nRUN apt-get update && \
+#     apt-get install -y --no-install-recommends postgresql-18-pgvector && \
+#     rm -rf /var/lib/apt/lists/*\n' | docker build -t pgvector/pgvector:pg18 -f - .
 
 services:
   db:
-    image: postgres:18
+    image: pgvector/pgvector:pg18
     container_name: kc-postgres
     environment:
       POSTGRES_USER: copilot

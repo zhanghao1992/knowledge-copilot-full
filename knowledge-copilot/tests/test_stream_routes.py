@@ -214,6 +214,10 @@ class TestInterruptResumeStream:
         assert second[0][1]["thread_id"] == thread_id
         assert second[0][1]["resumed"] is True
         assert second[-1][0] == "done"
+        # 真实 LLM 冒烟发现：confirm 节点不经过 agent 的流式回调，若不主动广播，
+        # resume 后前端新气泡永远空白，审批结论只藏在工具时间线里。
+        resumed_text = "".join(d["delta"] for n, d in second if n == "token")
+        assert "已取消删除。" in resumed_text
 
     def test_resume_without_pending_interrupt_is_400(self, stream_client):
         headers = _auth(stream_client)

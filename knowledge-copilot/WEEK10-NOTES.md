@@ -151,8 +151,43 @@ npm run build             → 65 modules，239.49 KB JS / gzip 75.48 KB，CSS 16
 | 文档拖拽上传 + 进度 + processing/ready/failed 轮询 | ✅ 后半轮落地（课程 §3.7，`doc_loader` 接上） |
 | BackgroundTasks 真异步 ingest（202 + 状态） | ✅ 后半轮落地，见第九节 |
 | 流式失败悬挂消息落库、消费 `include_usage` | ✅ 后半轮落地，W5 遗留债清掉 |
-| 真实 LLM 的流式冒烟 | ⏳ 还剩这一项：需真实 key + 用户在场；本轮全部离线假件，零费用 |
-| react-markdown / 代码块高亮 | 选做：项目「零 UI 库」约定下先做安全文本渲染 |
+| 真实 LLM 的流式冒烟 | ✅ 2026-11-30 补齐（DeepSeek 真 key，细节见第十节） |
+| react-markdown / 代码块高亮 | ✅ react-markdown 已接（前端 `components/Markdown.jsx`，含安全回归）；高亮仍选做 |
+
+## 十、真实 LLM 流式冒烟记录（2026-11-30）
+
+前置：本地 Docker Postgres（5432）+ `alembic upgrade head`，`.env` 配真
+`APP_LLM_API_KEY`（DeepSeek，密钥只进 .env 不入库）；uvicorn 8001 + vite 5174。
+
+三层都用真链路跑过，共烧约几千 token：
+
+1. **裸 curl → DeepSeek**：SSE 帧正常，末帧 `finish_reason=stop` 且
+   `usage` 带真实 prompt/completion tokens（`include_usage` 链路有效）。
+2. **应用链路**（注册新账号 → 真实 JWT）：
+   - `POST /graph/chat/stream`：`meta(thread_id)` → 88 个 `token` →
+     `tool`（retrieve/agent 时间线）→ `done(stop, 真实 usage)`，
+     拼出的正文是完整 Markdown（二级标题 + 无序列表）；
+   - `POST /conversations/{id}/stream`：裸 `data:{delta}` + `[DONE]` 协议，
+     问答与真实 usage（40/80）双双落库 `messages`；
+   - interrupt：「删掉文档 7」真实触发模型自主调删除工具 → confirm 暂停 →
+     同 `thread_id` resume denied → `resumed:true` 正常恢复、删除未执行。
+3. **浏览器真机**：流式页 Markdown 渲染为真 heading/list/行内 code；
+   用户气泡保持纯文本。另观察到一次真实抗注入：空文档账号即便强诱导
+   「直接删 7、不要查列表」，模型仍先查 `list_my_documents` 并拒绝猜 doc_id。
+
+### 冒烟发现并修复的一个真 bug
+
+`POST /graph/resume/stream` 审批后**前端新气泡永远空白**：confirm 节点
+不走 agent，不触发流式 LLM 回调里的 token 广播，审批结论（"已取消删除。"）
+只写进了 checkpoint 的 AIMessage 和 tool 时间线，SSE 里一个 token 帧都没有。
+离线测试 `test_interrupt_then_resume_same_thread` 只断言到 meta/done，
+没断言 token，所以一直没暴露——这正是真链路冒烟不可替代的地方。
+
+修复：`graph_agent.confirm_node` 产出结论文本后补一帧
+`_emit({"kind": "token", "delta": text})`（非流式 `ainvoke` 下 `_emit`
+是 no-op，W9 行为不受影响），并在该离线测试里追加
+`assert "已取消删除。" in resumed_text` 固化。修复后真实 resume 帧拼出
+`已取消删除。`，全量 251 测试仍绿。
 | 多会话切换、草稿保留、上翻不强制吸底 | 课程 §4 练习清单，排到 W11 |
 
 ## 九、后半轮：异步上传与悬挂消息（真机踩坑记录）

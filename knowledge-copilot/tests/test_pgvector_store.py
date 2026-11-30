@@ -186,22 +186,28 @@ def test_rejects_invalid_table_name() -> None:
         PgVectorStore(FakeExecutor(), table="chunks; DROP TABLE users")
 
 
-def test_build_requires_executor_and_reads_settings(monkeypatch) -> None:
-    """没接真库执行器时明确报错，而不是静默退化；配置确实传到实现。"""
-    with pytest.raises(RuntimeError, match="W12"):
-        build_pgvector_store()
+def test_build_defaults_to_real_executor_and_reads_settings(monkeypatch) -> None:
+    """W12 起默认执行器自动接入；这里用假执行器替换默认构造，配置确实传到实现。"""
+    ex = FakeExecutor()
+    # 默认执行器是 psycopg 真实连接（离线测试不碰数据库）；build_* 内部是
+    # 函数内延迟 import，打桩源模块属性即可在下次 import 时拿到假执行器。
+    import app.services.pg_executor as pg_executor
+
+    monkeypatch.setattr(pg_executor, "PsycopgSqlExecutor", lambda: ex)
 
     monkeypatch.setattr(config.settings, "pgvector_table", "custom_chunks")
     monkeypatch.setattr(config.settings, "pgvector_dimensions", 2)
-    ex = FakeExecutor()
-    build_pgvector_store(ex).upsert_document(
+    build_pgvector_store().upsert_document(
         doc_id=1, owner_id=1, chunks=["a"], embeddings=[[0.1, 0.2]]
     )
     assert "custom_chunks" in ex.calls[0][0]
 
 
 def test_get_vector_store_honours_backend_switch(monkeypatch) -> None:
-    """默认 chroma 行为零变化；切到 pgvector 未接执行器时报错，绝不静默回退。"""
+    """默认 chroma 行为零变化；切到 pgvector 走真实执行器构造，绝不静默回退 Chroma。"""
+    ex = FakeExecutor()
+    import app.services.pg_executor as pg_executor
+
     override_vector_store(None)
     try:
         monkeypatch.setattr(config.settings, "vector_backend", "chroma")
@@ -209,8 +215,9 @@ def test_get_vector_store_honours_backend_switch(monkeypatch) -> None:
 
         override_vector_store(None)
         monkeypatch.setattr(config.settings, "vector_backend", "pgvector")
-        with pytest.raises(RuntimeError, match="W12"):
-            get_vector_store()
+        monkeypatch.setattr(pg_executor, "PsycopgSqlExecutor", lambda: ex)
+        store = get_vector_store()
+        assert isinstance(store, PgVectorStore)
     finally:
         override_vector_store(None)  # 全局单例，必须还原，别污染后面的测试
 
